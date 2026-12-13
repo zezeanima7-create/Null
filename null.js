@@ -17,6 +17,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const WebSocket = require('ws');
 
 const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT || 3000);
@@ -342,6 +343,38 @@ const server = http.createServer(async (req, res) => {
     return sendText(res, 405, 'Método não permitido.');
   }
   serveStatic(req, res, url);
+});
+
+
+const wss = new WebSocket.Server({ server, path: '/multiplayer' });
+const livePlayers = new Map();
+const MAX_LIVE_PLAYERS = 10;
+function broadcastPlayers() {
+ const payload = JSON.stringify({ type: 'players', players: Array.from(livePlayers.values()) });
+ for (const client of wss.clients) if (client.readyState === WebSocket.OPEN) client.send(payload);
+}
+wss.on('connection', socket => {
+ if (livePlayers.size >= MAX_LIVE_PLAYERS) { socket.close(1013, 'Sala cheia'); return; }
+ const id = crypto.randomUUID();
+ const player = { id, name: 'Capitão Maré', x: 0, z: 8 };
+ livePlayers.set(id, player);
+ socket.send(JSON.stringify({ type: 'welcome', id, maxPlayers: MAX_LIVE_PLAYERS }));
+ broadcastPlayers();
+ let lastUpdate = 0;
+ socket.on('message', raw => {
+  if (raw.length > 1024 || Date.now() - lastUpdate < 80) return;
+  let data; try { data = JSON.parse(raw.toString()); } catch (_) { return; }
+  if (!data || data.type !== 'move') return;
+  const x = Number(data.x), z = Number(data.z);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  lastUpdate = Date.now();
+  player.x = Math.max(-13.2, Math.min(13.2, x));
+  player.z = Math.max(-11.5, Math.min(11.5, z));
+  player.name = typeof data.name === 'string' ? data.name.replaceAll('<','').replaceAll('>','').trim().slice(0,22) || 'Capitão Maré' : player.name;
+  broadcastPlayers();
+ });
+ socket.on('close', () => { livePlayers.delete(id); broadcastPlayers(); });
+ socket.on('error', () => { livePlayers.delete(id); broadcastPlayers(); });
 });
 
 server.listen(PORT, HOST, () => {
