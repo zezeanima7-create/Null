@@ -255,7 +255,12 @@
     camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 250);
     camera.position.set(0, 12, 22);
 
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    } catch (error) {
+      notify('Este navegador não conseguiu iniciar o modo 3D. Você ainda pode jogar no modo 2D.');
+      return false;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
