@@ -1,0 +1,398 @@
+(function () {
+  'use strict';
+
+  const host = document.getElementById('world3d');
+  const button = document.getElementById('mode3dBtn');
+  const map2d = document.getElementById('world');
+  if (!host || !button || !map2d) return;
+
+  let renderer, scene, camera, avatar, sea, seaBase, clock, frame = 0;
+  let started = false, enabled = false;
+  const keys = new Set();
+  const moveButtons = new Map();
+  const pickups = [];
+  const clouds = [];
+  const speed = 10;
+  const player = { x: 0, z: 8, moving: false };
+  const THREE = window.THREE;
+
+  function notify(message) {
+    const toast = document.getElementById('toast');
+    if (toast) {
+      toast.textContent = message;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+  }
+
+  function material(color, roughness = 0.82) {
+    return new THREE.MeshStandardMaterial({ color, roughness });
+  }
+
+  function box(parent, w, h, d, color, x, y, z, mat = null) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || material(color));
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function sphere(parent, r, color, x, y, z, sx = 1, sy = 1, sz = 1) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), material(color));
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function makePalm(x, z, scale = 1) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.scale.setScalar(scale);
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.26, 0.42, 5.8, 9),
+      material(0x96613b)
+    );
+    trunk.position.y = 2.7;
+    trunk.rotation.z = -0.08;
+    trunk.castShadow = true;
+    g.add(trunk);
+    const top = new THREE.Group();
+    top.position.y = 5.45;
+    g.add(top);
+    for (let i = 0; i < 7; i++) {
+      const leaf = new THREE.Mesh(
+        new THREE.ConeGeometry(0.72, 4.9, 7),
+        material(i % 2 ? 0x258b58 : 0x39a966)
+      );
+      leaf.position.y = -1.85;
+      leaf.rotation.z = Math.PI / 2 + (Math.PI * 2 * i / 7);
+      leaf.rotation.x = 0.25;
+      leaf.scale.set(0.55, 1, 1.25);
+      leaf.castShadow = true;
+      top.add(leaf);
+    }
+    scene.add(g);
+  }
+
+  function makeCloud(x, y, z, scale = 1) {
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.scale.setScalar(scale);
+    const white = material(0xffffff, 1);
+    [[0,0,0,1.4],[1.2,0.1,0.1,1],[-1.1,-0.1,0.1,0.9],[0.25,0.55,0,1.05]].forEach(p => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(p[3], 16, 12), white);
+      m.position.set(p[0], p[1], p[2]);
+      group.add(m);
+    });
+    scene.add(group);
+    clouds.push({ group, x, z, drift: 0.25 + Math.random() * 0.2 });
+  }
+
+  function makeIsland() {
+    const beach = new THREE.Mesh(
+      new THREE.SphereGeometry(18, 48, 28),
+      material(0xe6c27a)
+    );
+    beach.scale.set(1, 0.4, 0.83);
+    beach.position.set(0, -0.3, 0);
+    beach.receiveShadow = true;
+    scene.add(beach);
+
+    const grass = new THREE.Mesh(
+      new THREE.SphereGeometry(15.3, 48, 24),
+      material(0x3b9c59)
+    );
+    grass.scale.set(1, 0.43, 0.84);
+    grass.position.set(0, 0.08, 0);
+    grass.receiveShadow = true;
+    scene.add(grass);
+
+    const inner = new THREE.Mesh(
+      new THREE.CircleGeometry(12.8, 48),
+      material(0x56b867)
+    );
+    inner.rotation.x = -Math.PI / 2;
+    inner.position.y = 0.7;
+    scene.add(inner);
+
+    for (let i = 0; i < 13; i++) {
+      const a = i * Math.PI * 2 / 13;
+      const radius = 10.7 + Math.sin(i * 2.1) * 1.5;
+      makePalm(Math.cos(a) * radius, Math.sin(a) * radius, 0.75 + (i % 3) * 0.12);
+    }
+
+    // Cabana colorida no centro da ilha.
+    box(scene, 4.2, 2.7, 3.6, 0xd9a35e, -4, 2.05, -2);
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(3.2, 2.4, 4),
+      material(0x9a4937)
+    );
+    roof.position.set(-4, 4.45, -2);
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    scene.add(roof);
+    box(scene, 0.9, 1.8, 0.14, 0x58351f, -4, 1.55, -3.83);
+
+    // Pedras e arbustos.
+    for (let i = 0; i < 18; i++) {
+      const a = i * 2.399;
+      const r = 7 + (i % 4) * 1.1;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (x < -7 && z < -5) continue;
+      sphere(scene, 0.65 + (i % 3) * 0.16, i % 2 ? 0x66806b : 0x7b8879, x, 0.72, z, 1.3, 0.8, 1);
+      if (i % 2 === 0) sphere(scene, 0.72, 0x31874c, x + 0.45, 1.15, z - 0.25, 1, 0.9, 1);
+    }
+
+    // Pequenas ilhas ao longe.
+    for (let i = 0; i < 7; i++) {
+      const a = i * Math.PI * 2 / 7;
+      const x = Math.cos(a) * (42 + (i % 2) * 8);
+      const z = Math.sin(a) * (42 + (i % 2) * 8);
+      const islet = new THREE.Mesh(
+        new THREE.SphereGeometry(7 + (i % 3), 24, 14),
+        material(0x4aa66b)
+      );
+      islet.scale.y = 0.4;
+      islet.position.set(x, -1.1, z);
+      scene.add(islet);
+    }
+  }
+
+  function makeAvatar() {
+    avatar = new THREE.Group();
+    const skin = material(0xf2bd91);
+    const shirt = material(0x16a8b7);
+    const pants = material(0x263a59);
+    const dark = material(0x202635);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.65, 0.78), shirt);
+    body.position.y = 2.0;
+    body.castShadow = true;
+    avatar.add(body);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.02, 0.92), skin);
+    head.position.y = 3.35;
+    head.castShadow = true;
+    avatar.add(head);
+
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.25, 0.98), dark);
+    hair.position.set(0, 3.91, 0);
+    avatar.add(hair);
+
+    const leftEye = sphere(avatar, 0.075, 0x17202b, -0.23, 3.45, 0.48, 1, 1, 0.35);
+    const rightEye = sphere(avatar, 0.075, 0x17202b, 0.23, 3.45, 0.48, 1, 1, 0.35);
+    leftEye.castShadow = rightEye.castShadow = false;
+
+    const legs = [];
+    [-0.38, 0.38].forEach(x => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.15, 0.54), pants);
+      leg.position.set(x, 0.75, 0);
+      leg.castShadow = true;
+      avatar.add(leg);
+      legs.push(leg);
+    });
+    const arms = [];
+    [-0.94, 0.94].forEach(x => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.2, 0.42), shirt);
+      arm.position.set(x, 2.05, 0);
+      arm.castShadow = true;
+      avatar.add(arm);
+      arms.push(arm);
+    });
+    avatar.userData.legs = legs;
+    avatar.userData.arms = arms;
+    avatar.position.set(player.x, 0, player.z);
+    scene.add(avatar);
+  }
+
+  function makePickup(x, z, color, type) {
+    const group = new THREE.Group();
+    group.position.set(x, 1.3, z);
+    const orb = new THREE.Mesh(
+      type === 'coin'
+        ? new THREE.TorusGeometry(0.48, 0.16, 10, 24)
+        : new THREE.SphereGeometry(0.52, 18, 14),
+      new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.22, metalness: type === 'coin' ? 0.55 : 0.05
+      })
+    );
+    if (type === 'fruit') orb.scale.set(0.85, 1.15, 0.85);
+    group.add(orb);
+    const glow = new THREE.PointLight(color, 0.55, 4);
+    group.add(glow);
+    scene.add(group);
+    pickups.push({ group, baseY: 1.3, phase: Math.random() * Math.PI * 2, orb });
+  }
+
+  function makeSea() {
+    const geometry = new THREE.PlaneGeometry(240, 240, 44, 44);
+    geometry.rotateX(-Math.PI / 2);
+    seaBase = Float32Array.from(geometry.attributes.position.array);
+    sea = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({
+        color: 0x168eb9, roughness: 0.35, metalness: 0.12,
+        transparent: true, opacity: 0.96
+      })
+    );
+    sea.position.y = -1.2;
+    sea.receiveShadow = true;
+    scene.add(sea);
+  }
+
+  function init() {
+    if (!THREE) {
+      notify('O modo 3D não carregou. Verifique sua conexão e tente novamente.');
+      return false;
+    }
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x83d7ee);
+    scene.fog = new THREE.Fog(0x83d7ee, 70, 175);
+
+    camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 250);
+    camera.position.set(0, 12, 22);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    host.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xd9f5ff, 0x42734c, 1.45));
+    const sun = new THREE.DirectionalLight(0xffedc8, 2.1);
+    sun.position.set(-24, 38, 18);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -35;
+    sun.shadow.camera.right = 35;
+    sun.shadow.camera.top = 35;
+    sun.shadow.camera.bottom = -35;
+    scene.add(sun);
+
+    makeSea();
+    makeIsland();
+    makeAvatar();
+
+    makePickup(5.5, 2.5, 0xffd34e, 'coin');
+    makePickup(-7.5, 4.0, 0x69e9ff, 'coin');
+    makePickup(2.0, -7.0, 0xff598e, 'fruit');
+    makePickup(9.5, -3.5, 0xffd34e, 'coin');
+
+    makeCloud(-30, 22, -28, 2.4);
+    makeCloud(24, 26, -36, 2);
+    makeCloud(38, 19, 20, 1.8);
+
+    clock = new THREE.Clock();
+    resize();
+    window.addEventListener('resize', resize);
+    started = true;
+    return true;
+  }
+
+  function resize() {
+    if (!renderer || !camera) return;
+    const width = Math.max(1, host.clientWidth);
+    const height = Math.max(1, host.clientHeight);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }
+
+  function setKey(code, down) {
+    const key = code.toLowerCase();
+    if (down) keys.add(key);
+    else keys.delete(key);
+  }
+
+  window.addEventListener('keydown', e => {
+    if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase())) {
+      setKey(e.key, true);
+    }
+  });
+  window.addEventListener('keyup', e => setKey(e.key, false));
+  window.addEventListener('blur', () => keys.clear());
+
+  document.querySelectorAll('[data-move]').forEach(btn => {
+    const key = ({ up:'w', down:'s', left:'a', right:'d' })[btn.dataset.move];
+    if (!key) return;
+    const down = e => { e.preventDefault(); keys.add(key); };
+    const up = e => { e.preventDefault(); keys.delete(key); };
+    btn.addEventListener('pointerdown', down);
+    ['pointerup','pointercancel','pointerleave'].forEach(type => btn.addEventListener(type, up));
+  });
+
+  function animate() {
+    frame = requestAnimationFrame(animate);
+    if (!enabled || !renderer) return;
+
+    const dt = Math.min(clock.getDelta(), 0.04);
+    const t = clock.elapsedTime;
+    const xdir = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+    const zdir = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+    const length = Math.hypot(xdir, zdir);
+    player.moving = length > 0;
+    if (length) {
+      player.x += (xdir / length) * speed * dt;
+      player.z += (zdir / length) * speed * dt;
+      player.x = Math.max(-13.2, Math.min(13.2, player.x));
+      player.z = Math.max(-11.5, Math.min(11.5, player.z));
+    }
+
+    avatar.position.set(player.x, 0, player.z);
+    if (length) avatar.rotation.y = Math.atan2(xdir, zdir);
+    const swing = player.moving ? Math.sin(t * 12) * 0.52 : Math.sin(t * 2) * 0.035;
+    avatar.userData.legs[0].rotation.x = swing;
+    avatar.userData.legs[1].rotation.x = -swing;
+    avatar.userData.arms[0].rotation.x = -swing * 0.75;
+    avatar.userData.arms[1].rotation.x = swing * 0.75;
+    avatar.position.y = player.moving ? Math.abs(Math.sin(t * 12)) * 0.08 : Math.sin(t * 2) * 0.035;
+
+    // Ondas suaves, calculadas na malha para evitar shaders externos.
+    const attr = sea.geometry.attributes.position;
+    for (let i = 0; i < attr.count; i++) {
+      const bx = seaBase[i * 3], bz = seaBase[i * 3 + 2];
+      attr.array[i * 3 + 1] = Math.sin(bx * 0.11 + t * 1.15) * 0.18
+        + Math.cos(bz * 0.095 - t) * 0.13;
+    }
+    attr.needsUpdate = true;
+    sea.geometry.computeVertexNormals();
+
+    pickups.forEach((p, i) => {
+      p.group.position.y = p.baseY + Math.sin(t * 2.2 + p.phase) * 0.28;
+      p.group.rotation.y += dt * (i % 2 ? -1.1 : 1.1);
+    });
+    clouds.forEach(c => {
+      c.group.position.x = c.x + Math.sin(t * c.drift * 0.25) * 2;
+    });
+
+    const target = new THREE.Vector3(player.x, 2.2, player.z);
+    const desired = new THREE.Vector3(player.x, 12.5, player.z + 19);
+    camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
+    camera.lookAt(target);
+    renderer.render(scene, camera);
+  }
+
+  button.addEventListener('click', () => {
+    enabled = !enabled;
+    if (enabled && !started && !init()) {
+      enabled = false;
+      return;
+    }
+    host.style.display = enabled ? 'block' : 'none';
+    map2d.style.display = enabled ? 'none' : 'block';
+    button.textContent = enabled ? '🗺️ Modo 2D' : '🌴 Modo 3D';
+    button.setAttribute('aria-pressed', String(enabled));
+    if (enabled) {
+      resize();
+      if (!frame) animate();
+      notify('Modo 3D ativado. Use WASD, as setas ou os controles de toque.');
+    } else {
+      keys.clear();
+      notify('Modo 2D ativado.');
+    }
+  });
+})();
