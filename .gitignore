@@ -1,0 +1,13 @@
+# Environment variables and private credentials
+.env
+.env.*
+!.env.example
+
+# Runtime player data
+meme-ocean-data.json
+meme-ocean-data.json.tmp
+
+# Dependencies, logs and local files
+node_modules/
+*.log
+.DS_Store
