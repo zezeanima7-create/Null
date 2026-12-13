@@ -96,6 +96,214 @@
     clouds.push({ group, x, z, drift: 0.25 + Math.random() * 0.2 });
   }
 
+
+  // Cenário premium: detalhes de praia, cais, pedras, flores e iluminação.
+  function makeCylinder(parent, top, bottom, height, color, x, y, z, segments = 12) {
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(top, bottom, height, segments),
+      material(color)
+    );
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function makeLog(parent, x1, y1, z1, x2, y2, z2, radius, color) {
+    const a = new THREE.Vector3(x1, y1, z1);
+    const b = new THREE.Vector3(x2, y2, z2);
+    const direction = new THREE.Vector3().subVectors(b, a);
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.82, radius, direction.length(), 8),
+      material(color)
+    );
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function makeFlower(x, z, color, size = 1) {
+    const group = new THREE.Group();
+    group.position.set(x, 0.78, z);
+    group.scale.setScalar(size);
+    makeCylinder(group, 0.035, 0.05, 0.48, 0x347c43, 0, 0.22, 0, 7);
+    const center = sphere(group, 0.12, 0xffd45c, 0, 0.52, 0, 1, 0.8, 1);
+    center.castShadow = false;
+    for (let i = 0; i < 5; i++) {
+      const a = i * Math.PI * 2 / 5;
+      const petal = sphere(group, 0.16, color, Math.cos(a) * 0.16, 0.53, Math.sin(a) * 0.16, 1.2, 0.7, 1);
+      petal.castShadow = false;
+    }
+    scene.add(group);
+  }
+
+  function makeReed(x, z, height = 1) {
+    const group = new THREE.Group();
+    group.position.set(x, 0.72, z);
+    for (let i = 0; i < 3; i++) {
+      const stem = makeCylinder(group, 0.025, 0.04, height * (0.7 + i * 0.12), 0x47884b, (i - 1) * 0.13, height * 0.34, 0, 6);
+      stem.rotation.z = (i - 1) * 0.16;
+      const tip = sphere(group, 0.13, 0x8a6848, (i - 1) * 0.13, height * 0.72, 0, 0.7, 1.5, 0.7);
+      tip.castShadow = false;
+    }
+    scene.add(group);
+  }
+
+  function makeDock() {
+    const dock = new THREE.Group();
+    dock.position.set(7.2, 0.48, 8.8);
+    dock.rotation.y = -0.48;
+    const wood = material(0x9b633b);
+    for (let i = 0; i < 7; i++) {
+      const plank = box(dock, 1.05, 0.18, 5.8, 0x9b633b, (i - 3) * 0.98, 0, 0, wood);
+      plank.castShadow = true;
+    }
+    for (let x of [-2.8, 2.8]) {
+      for (let z of [-2.3, 2.3]) {
+        makeCylinder(dock, 0.16, 0.2, 1.5, 0x70452e, x, -0.55, z, 8);
+      }
+    }
+    // Boias de segurança nas laterais do cais.
+    [-2.2, 2.2].forEach((z, i) => {
+      const buoy = new THREE.Mesh(
+        new THREE.TorusGeometry(0.34, 0.12, 8, 18),
+        material(i ? 0xffd45d : 0xff795e)
+      );
+      buoy.position.set(i ? 3.15 : -3.15, 0.35, z);
+      buoy.rotation.x = Math.PI / 2;
+      dock.add(buoy);
+    });
+    scene.add(dock);
+  }
+
+  function makeRockCluster(x, z, scale = 1) {
+    const group = new THREE.Group();
+    group.position.set(x, 0.65, z);
+    group.scale.setScalar(scale);
+    const shades = [0x71877d, 0x87958b, 0x5c756d, 0xa0a18a];
+    for (let i = 0; i < 5; i++) {
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.55 + (i % 3) * 0.2, 0),
+        material(shades[i % shades.length])
+      );
+      rock.position.set(Math.sin(i * 2.4) * 0.72, (i % 2) * 0.24, Math.cos(i * 2.4) * 0.65);
+      rock.rotation.set(i * 0.3, i * 0.7, i * 0.2);
+      rock.scale.set(1.15, 0.72 + (i % 2) * 0.25, 0.9);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+    }
+    scene.add(group);
+  }
+
+  function makeLantern(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0.75, z);
+    makeCylinder(group, 0.12, 0.18, 1.6, 0x62452f, 0, 0.8, 0, 8);
+    const cage = new THREE.Mesh(
+      new THREE.BoxGeometry(0.52, 0.62, 0.52),
+      new THREE.MeshStandardMaterial({ color: 0x243b4b, metalness: 0.55, roughness: 0.35 })
+    );
+    cage.position.y = 1.75;
+    group.add(cage);
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 12, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffd77a })
+    );
+    glow.position.y = 1.75;
+    group.add(glow);
+    const light = new THREE.PointLight(0xffc66e, 0.65, 7);
+    light.position.y = 1.8;
+    group.add(light);
+    scene.add(group);
+  }
+
+  function makeBeachDetails() {
+    // Faixa de areia com conchas e pequenas marcas naturais.
+    for (let i = 0; i < 34; i++) {
+      const a = i * 2.399;
+      const r = 11.4 + (i % 4) * 0.65;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r * 0.82;
+      if (x < -8 && z < -5) continue;
+      const shell = new THREE.Mesh(
+        new THREE.SphereGeometry(0.13 + (i % 3) * 0.035, 10, 8),
+        material(i % 2 ? 0xf6dfb5 : 0xd9a7a0)
+      );
+      shell.position.set(x, 0.78, z);
+      shell.scale.set(1.4, 0.45, 0.8);
+      shell.rotation.y = a;
+      shell.castShadow = false;
+      scene.add(shell);
+    }
+
+    const flowerColors = [0xff8eb0, 0xffdf70, 0xc8a4ff, 0xffffff];
+    for (let i = 0; i < 20; i++) {
+      const a = i * 2.4;
+      const r = 6.2 + (i % 4) * 1.1;
+      makeFlower(Math.cos(a) * r, Math.sin(a) * r * 0.78, flowerColors[i % flowerColors.length], 0.65 + (i % 3) * 0.16);
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.1;
+      const r = 9.5 + (i % 3);
+      makeReed(Math.cos(a) * r, Math.sin(a) * r * 0.8, 0.8 + (i % 3) * 0.2);
+    }
+  }
+
+  function makeIslandLandmarks() {
+    makeDock();
+    makeLantern(-8.2, 6.8);
+    makeLantern(8.5, -6.4);
+    makeRockCluster(-10.5, -2.5, 1.2);
+    makeRockCluster(10.4, 3.2, 0.9);
+    makeRockCluster(-2.5, 10.1, 0.8);
+    makeBeachDetails();
+
+    // Pequeno caminho de pedras até a cabana.
+    for (let i = 0; i < 8; i++) {
+      const stone = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.48, 0.12, 8),
+        material(0xb9aa8d)
+      );
+      stone.position.set(-1.8 + i * 0.55, 0.79, 5.2 - i * 0.72);
+      stone.rotation.y = i * 0.4;
+      stone.receiveShadow = true;
+      scene.add(stone);
+    }
+  }
+
+  function makeFarIsland(x, z, radius, tint, palmCount = 2) {
+    const island = new THREE.Group();
+    island.position.set(x, -0.7, z);
+    const sand = new THREE.Mesh(new THREE.SphereGeometry(radius, 28, 18), material(0xd7bd83));
+    sand.scale.set(1, 0.42, 0.82);
+    sand.position.y = -0.2;
+    island.add(sand);
+    const green = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.78, 28, 16), material(tint));
+    green.scale.set(1, 0.42, 0.82);
+    green.position.y = 0.05;
+    island.add(green);
+    for (let i = 0; i < palmCount; i++) {
+      const palm = new THREE.Group();
+      palm.position.set((i - (palmCount - 1) / 2) * radius * 0.55, radius * 0.28, 0);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, radius * 0.72, 7), material(0x95613e));
+      trunk.position.y = radius * 0.36;
+      trunk.rotation.z = -0.1;
+      palm.add(trunk);
+      for (let j = 0; j < 5; j++) {
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.32, radius * 0.65, 6), material(0x32945c));
+        leaf.position.y = radius * 0.72;
+        leaf.rotation.z = Math.PI / 2 + j * Math.PI * 2 / 5;
+        palm.add(leaf);
+      }
+      island.add(palm);
+    }
+    scene.add(island);
+  }
+
   function makeIsland() {
     const beach = new THREE.Mesh(
       new THREE.SphereGeometry(18, 48, 28),
@@ -151,6 +359,8 @@
       if (i % 2 === 0) sphere(scene, 0.72, 0x31874c, x + 0.45, 1.15, z - 0.25, 1, 0.9, 1);
     }
 
+    makeIslandLandmarks();
+
     // Pequenas ilhas ao longe.
     for (let i = 0; i < 7; i++) {
       const a = i * Math.PI * 2 / 7;
@@ -164,6 +374,9 @@
       islet.position.set(x, -1.1, z);
       scene.add(islet);
     }
+    makeFarIsland(-48, -34, 9, 0x3e9c61, 3);
+    makeFarIsland(53, -16, 7, 0x4a9b68, 2);
+    makeFarIsland(-35, 48, 8, 0x438d59, 2);
   }
 
 
@@ -248,10 +461,6 @@
     avatar.userData.legs = legs;
     avatar.userData.arms = arms;
     avatar.position.set(player.x, 0, player.z);
-    if (multiplayerSocket && multiplayerSocket.readyState === WebSocket.OPEN && t - lastNetworkSend > 0.1) {
-      multiplayerSocket.send(JSON.stringify({type:'move',x:player.x,z:player.z,name:'Capitão Maré'}));
-      lastNetworkSend=t;
-    }
     scene.add(avatar);
   }
 
@@ -403,6 +612,11 @@
     avatar.userData.arms[0].rotation.x = -swing * 0.75;
     avatar.userData.arms[1].rotation.x = swing * 0.75;
     avatar.position.y = player.moving ? Math.abs(Math.sin(t * 12)) * 0.08 : Math.sin(t * 2) * 0.035;
+
+    if (multiplayerSocket && multiplayerSocket.readyState === WebSocket.OPEN && t - lastNetworkSend > 0.1) {
+      multiplayerSocket.send(JSON.stringify({ type: 'move', x: player.x, z: player.z, name: 'Capitão Maré' }));
+      lastNetworkSend = t;
+    }
 
     // Ondas suaves, calculadas na malha para evitar shaders externos.
     const attr = sea.geometry.attributes.position;
