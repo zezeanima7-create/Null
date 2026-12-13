@@ -18,9 +18,23 @@
   const effects = [];
   const clouds = [];
   let attackCooldown = 0, powerCooldown = 0, attackSwing = 0;
-  let selectedFruit = 'gomu';
-  let fruitInventory = ['gomu'];
-  let playerXP = 0, playerCoins = 0, playerLevel = 1, questKills = 0;
+  const savedProfile = window.MemeOceanCore ? window.MemeOceanCore.snapshot() : null;
+  let selectedFruit = savedProfile ? savedProfile.inventory.selectedFruit : 'gomu';
+  let fruitInventory = savedProfile ? savedProfile.inventory.fruits.slice() : ['gomu'];
+  let playerXP = savedProfile ? savedProfile.progression.xp : 0;
+  let playerCoins = savedProfile ? savedProfile.progression.coins : 0;
+  let playerLevel = savedProfile ? savedProfile.progression.level : 1;
+  let questKills = 0;
+
+  function syncCoreProgress() {
+    if (!window.MemeOceanCore) return;
+    const profile = window.MemeOceanCore.snapshot();
+    playerXP = profile.progression.xp;
+    playerCoins = profile.progression.coins;
+    playerLevel = profile.progression.level;
+    fruitInventory = profile.inventory.fruits.slice();
+    selectedFruit = profile.inventory.selectedFruit;
+  }
   const fruitCatalog = {
     gomu: { name: 'Gomu Gomu no Mi', alias: 'Rubber', color: 0xe7b94d, damage: 38, range: 9, cooldown: 2600, description: 'Poder elástico: golpes de longo alcance.' },
     mera: { name: 'Mera Mera no Mi', alias: 'Flame', color: 0xff6538, damage: 48, range: 8, cooldown: 3200, description: 'Explosão de chamas em área.' },
@@ -505,10 +519,25 @@
       if (enemy.hp <= 0) {
         enemy.alive = false;
         scene.remove(enemy.group);
-        playerXP += 25; playerCoins += 15; questKills += 1;
+        questKills += 1;
+        if (window.MemeOceanCore) {
+          window.MemeOceanCore.enemyDefeated(false);
+          syncCoreProgress();
+        } else {
+          playerXP += 25; playerCoins += 15;
+          if (playerXP >= playerLevel * 100) { playerXP -= playerLevel * 100; playerLevel++; }
+        }
         notify3d('Derrotado! +25 XP · +15 moedas · ' + questKills + '/3 piratas');
-        if (questKills >= 3) { playerCoins += 100; playerXP += 75; questKills = 0; notify3d('MISSÃO CONCLUÍDA! +100 moedas · +75 XP'); }
-        if (playerXP >= playerLevel * 100) { playerXP -= playerLevel * 100; playerLevel++; notify3d('SUBIU PARA O NÍVEL ' + playerLevel + '!'); }
+        if (questKills >= 3) {
+          if (window.MemeOceanCore) {
+            window.MemeOceanCore.addCoins(100, false);
+            window.MemeOceanCore.addXP(75, false);
+            window.MemeOceanCore.save();
+            syncCoreProgress();
+          } else { playerCoins += 100; playerXP += 75; }
+          questKills = 0;
+          notify3d('MISSÃO CONCLUÍDA! +100 moedas · +75 XP');
+        }
       }
     });
     if (!hits) notify3d('Nenhum inimigo ao alcance.');
@@ -673,13 +702,18 @@
   function cycleFruit() {
     const owned = fruitInventory.filter(name => fruitCatalog[name]); if (!owned.length) return;
     const index = owned.indexOf(selectedFruit); selectedFruit = owned[(index + 1) % owned.length];
+    if (window.MemeOceanCore) window.MemeOceanCore.selectFruit(selectedFruit);
     notify3d(fruitCatalog[selectedFruit].name + ' equipada — ' + fruitCatalog[selectedFruit].alias);
     if (uiFruit) uiFruit.textContent = 'FRUTA: ' + fruitCatalog[selectedFruit].alias.toUpperCase();
   }
 
   function unlockFruit(name) {
     if (!fruitCatalog[name] || fruitInventory.includes(name)) return false;
-    fruitInventory.push(name); notify3d('Nova fruta: ' + fruitCatalog[name].name + ' (' + fruitCatalog[name].alias + ')! Toque FRUTA para equipar.'); return true;
+    if (window.MemeOceanCore) window.MemeOceanCore.unlockFruit(name);
+    else fruitInventory.push(name);
+    syncCoreProgress();
+    notify3d('Nova fruta: ' + fruitCatalog[name].name + ' (' + fruitCatalog[name].alias + ')! Toque FRUTA para equipar.');
+    return true;
   }
 
   function updateCombat(dt, t) {
@@ -775,13 +809,12 @@
     ui = document.createElement('div');
     ui.className = 'mo3d-ui';
     ui.innerHTML =
-      '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div><button class="mo3d-exit" type="button">SAIR DO 3D ✕</button></div>' +
+      '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div></div>' +
       '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
       '<div class="mo3d-actions"><button class="mo3d-action" data-act="fruit">FRUTA: RUBBER</button><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
-    ui.querySelector('.mo3d-exit').addEventListener('click', () => modeButton.click());
     ui.querySelector('[data-act="jump"]').addEventListener('pointerdown', e => { e.preventDefault(); input.jump = true; });
     ui.querySelector('[data-act="jump"]').addEventListener('pointerup', () => { input.jump = false; });
     ui.querySelector('[data-act="jump"]').addEventListener('pointercancel', () => { input.jump = false; });
@@ -1029,7 +1062,20 @@
     }
     nearest.active = false;
     scene.remove(nearest.group);
-    if (nearest.kind === 'fruit') { const choices = Object.keys(fruitCatalog).filter(name => !fruitInventory.includes(name)); if (choices.length) unlockFruit(choices[Math.floor(Math.random() * choices.length)]); else { playerCoins += 40; notify3d('Fruta repetida: +40 moedas!'); } } else { playerCoins += 10; notify3d('Moeda coletada! +10 moedas.'); }
+    if (nearest.kind === 'fruit') {
+      const choices = Object.keys(fruitCatalog).filter(name => !fruitInventory.includes(name));
+      if (choices.length) {
+        unlockFruit(choices[Math.floor(Math.random() * choices.length)]);
+      } else {
+        if (window.MemeOceanCore) { window.MemeOceanCore.addCoins(40); syncCoreProgress(); }
+        else playerCoins += 40;
+        notify3d('Fruta repetida: +40 moedas!');
+      }
+    } else {
+      if (window.MemeOceanCore) { window.MemeOceanCore.collectCoins(10); syncCoreProgress(); }
+      else playerCoins += 10;
+      notify3d('Moeda coletada! +10 moedas.');
+    }
   }
 
   function updateRemotePlayers(dt) {
@@ -1135,9 +1181,8 @@
     }
   }
 
-  modeButton.addEventListener('click', () => {
-    if (enabled) deactivate();
-    else activate();
-  });
+  modeButton.addEventListener('click', () => { if (!enabled) activate(); });
   host.style.display = 'none';
+  // O jogo inicia diretamente no mundo 3D; a experiência 2D não é mais a tela principal.
+  window.addEventListener('load', () => { window.setTimeout(() => activate(), 120); }, { once: true });
 })();
