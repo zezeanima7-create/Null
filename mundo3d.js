@@ -425,7 +425,7 @@
       const arm = new THREE.Group();
       arm.position.set(side * 0.93, 0.52, 0);
       body.add(arm);
-      addBox(arm, 0.4, 1.22, 0.46, shirt, 0, -0.48, 0);
+      addBox(arm, 0.4, 1.22, 0.46, skin, 0, -0.48, 0);
       addBox(arm, 0.38, 0.34, 0.4, skin, 0, -1.15, 0);
       arms.push(arm);
 
@@ -541,10 +541,21 @@
         }
         notify3d('Derrotado! +25 XP · +15 moedas · ' + questKills + '/3 piratas');
         if (questKills >= 3) {
-          if (window.MemeOceanCore) syncCoreProgress();
-          else { playerCoins += 100; playerXP += 75; }
+          if (window.MemeOceanCore) {
+            unlockFruit('gomu');
+            const equipment = window.MemeOceanCore.profile.inventory.equipment;
+            if (!equipment.includes('starter_sword')) equipment.push('starter_sword');
+            window.MemeOceanCore.save();
+            swordUnlocked = true;
+            const swordButton = ui && ui.querySelector('[data-act="sword"]');
+            if (swordButton) swordButton.style.display = 'block';
+            syncCoreProgress();
+          } else {
+            playerCoins += 100;
+            playerXP += 75;
+          }
           questKills = 0;
-          notify3d('MISSÃO CONCLUÍDA! Recompensa adicionada ao perfil.');
+          notify3d('MISSÃO CONCLUÍDA! Fruta Gomu e espada desbloqueadas.');
         }
       }
     });
@@ -590,6 +601,7 @@
 
   function fruitPower() {
     if (!enabled || !rig) return;
+    if (!fruitInventory.includes(selectedFruit)) { notify3d('Complete a missão de combate para desbloquear sua primeira fruta.'); return; }
     const fruit = fruitCatalog[selectedFruit] || fruitCatalog.gomu;
     const now = performance.now();
     if (now < powerCooldown) { notify3d('Poder recarregando...'); return; }
@@ -814,7 +826,6 @@
     makeLocalAvatar();
     makeCombatIsland();
     makePickup(7, 19, 'coin');
-    makePickup(-8, 25, 'fruit');
     makePickup(24, 12, 'coin');
     makePickup(-24, 8, 'coin');
   }
@@ -836,7 +847,7 @@
       '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div></div>' +
       '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
-      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="attack">SOCO</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="attack">SOCO</button><button class="mo3d-action" data-act="sword" style="display:none">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
     ui.querySelector('[data-act="jump"]').addEventListener('pointerdown', e => { e.preventDefault(); input.jump = true; });
@@ -844,10 +855,13 @@
     ui.querySelector('[data-act="jump"]').addEventListener('pointercancel', () => { input.jump = false; });
     ui.querySelector('[data-act="interact"]').addEventListener('click', interact);
     ui.querySelector('[data-act="attack"]').addEventListener('pointerdown', e => { e.preventDefault(); punchAttack(); });
+    ui.querySelector('[data-act="sword"]').addEventListener('pointerdown', e => { e.preventDefault(); if (swordUnlocked) swordAttack(); });
     ui.querySelector('[data-act="camera"]').addEventListener('click', () => { cameraYaw = 0; cameraPitch = 0.24; notify3d('Câmera centralizada.'); });
     joystick = ui.querySelector('.mo3d-controls');
     joystickKnob = ui.querySelector('.mo3d-knob');
     uiMessage = ui.querySelector('.mo3d-message');
+    const swordButton = ui.querySelector('[data-act="sword"]');
+    if (swordButton && swordUnlocked) swordButton.style.display = 'block';
 
     joystick.addEventListener('pointerdown', e => {
       e.preventDefault();
