@@ -536,27 +536,138 @@
 
   function fruitPower() {
     if (!enabled || !rig) return;
-    const fruit = fruitCatalog[selectedFruit] || fruitCatalog.mare;
+    const fruit = fruitCatalog[selectedFruit] || fruitCatalog.gomu;
     const now = performance.now();
     if (now < powerCooldown) { notify3d('Poder recarregando...'); return; }
     powerCooldown = now + fruit.cooldown;
+
+    const dx = Math.sin(player.yaw);
+    const dz = Math.cos(player.yaw);
+    const px = player.x;
+    const pz = player.z;
+    const py = player.y + 1.8;
+    const groundY = terrainHeight(px, pz) + 0.22;
     const color = fruit.color;
-    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 1), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82, wireframe: true }));
-    orb.position.set(player.x, player.y + 2.2, player.z); scene.add(orb);
-    effects.push({ object: orb, life: 0.72, maxLife: 0.72, expand: true, spin: 4 });
-    for (let i = 0; i < 3; i++) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8 + i * 0.55, 0.075, 8, 36), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.86 }));
-      ring.rotation.x = Math.PI / 2; ring.position.set(player.x, terrainHeight(player.x, player.z) + 0.25 + i * 0.08, player.z); scene.add(ring);
-      effects.push({ object: ring, life: 0.82 + i * 0.08, maxLife: 0.82 + i * 0.08, expand: true, spin: i % 2 ? -2 : 2 });
+
+    function addSkillMesh(mesh, life, options) {
+      scene.add(mesh);
+      effects.push(Object.assign({ object: mesh, life: life, maxLife: life }, options || {}));
+      return mesh;
     }
-    for (let i = 0; i < 18; i++) {
-      const angle = i * Math.PI * 2 / 18;
-      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.18 + (i % 3) * 0.06, 0), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
-      shard.position.set(player.x, player.y + 1.3 + Math.sin(angle * 2) * 0.4, player.z); scene.add(shard);
-      effects.push({ object: shard, life: 0.65, maxLife: 0.65, vx: Math.cos(angle) * 8, vz: Math.sin(angle) * 8, vy: 1.4 + (i % 4) * 0.25 });
+    function addBeam(x1, y1, z1, x2, y2, z2, radius, life, beamColor) {
+      const from = new THREE.Vector3(x1, y1, z1);
+      const to = new THREE.Vector3(x2, y2, z2);
+      const direction = to.clone().sub(from);
+      const length = direction.length();
+      if (length < 0.05) return;
+      const mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 0.55, radius, length, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color: beamColor || color, transparent: true, opacity: 0.9, depthWrite: false })
+      );
+      mesh.position.copy(from.add(to).multiplyScalar(0.5));
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+      addSkillMesh(mesh, life, { spin: 0.35 });
     }
-    const hits = damageEnemies(fruit.range, fruit.damage, 2.8);
-    notify3d(fruit.name + ': ' + fruit.description + (hits ? ' Acertou ' + hits + ' inimigo(s).' : ''));
+    function addRing(x, y, z, radius, life, ringColor) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, 0.09, 8, 32),
+        new THREE.MeshBasicMaterial({ color: ringColor || color, transparent: true, opacity: 0.88, depthWrite: false })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(x, y, z);
+      addSkillMesh(ring, life, { expand: true, spin: 1.5 });
+    }
+    function addOrb(x, y, z, radius, life, orbColor) {
+      const orb = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(radius, 1),
+        new THREE.MeshBasicMaterial({ color: orbColor || color, transparent: true, opacity: 0.88, wireframe: true })
+      );
+      orb.position.set(x, y, z);
+      addSkillMesh(orb, life, { expand: true, spin: 4 });
+    }
+
+    if (selectedFruit === 'gomu') {
+      // Um anel elástico avança como um chicote de energia.
+      for (let i = 0; i < 5; i++) {
+        const distance = 2.2 + i * 1.45;
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.72 - i * 0.055, 0.11, 8, 24),
+          new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.92, depthWrite: false })
+        );
+        ring.position.set(px + dx * distance, py, pz + dz * distance);
+        ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(dx, 0, dz));
+        addSkillMesh(ring, 0.48, { vx: dx * 1.8, vz: dz * 1.8, spin: 5 });
+      }
+      addRing(px + dx * 6, groundY, pz + dz * 6, 1.1, 0.55);
+    } else if (selectedFruit === 'mera') {
+      // Núcleo de fogo com pequenas chamas ascendentes.
+      addOrb(px + dx * 4, py + 0.4, pz + dz * 4, 1.05, 0.62, 0xff9a45);
+      for (let i = 0; i < 14; i++) {
+        const angle = i * Math.PI * 2 / 14;
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.22 + (i % 3) * 0.07, 1.1 + (i % 4) * 0.2, 6),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? 0xff4b27 : 0xffcf5b, transparent: true, opacity: 0.9 })
+        );
+        flame.position.set(px + dx * 4 + Math.cos(angle) * 1.45, py + Math.sin(angle) * 0.45, pz + dz * 4 + Math.sin(angle) * 1.45);
+        addSkillMesh(flame, 0.58, { vy: 1.8 + (i % 3) * 0.35, spin: 2 });
+      }
+      addRing(px + dx * 4, groundY, pz + dz * 4, 1.4, 0.62, 0xff8b3d);
+    } else if (selectedFruit === 'goro') {
+      // Descargas ramificadas em zigue-zague.
+      for (let branch = -1; branch <= 1; branch++) {
+        const sideX = Math.cos(player.yaw) * branch * 1.8;
+        const sideZ = -Math.sin(player.yaw) * branch * 1.8;
+        let lastX = px, lastZ = pz;
+        for (let step = 1; step <= 4; step++) {
+          const distance = step * 2.35;
+          const nextX = px + dx * distance + sideX * (step / 4) + (step % 2 ? 0.55 : -0.55);
+          const nextZ = pz + dz * distance + sideZ * (step / 4) + (step % 2 ? -0.55 : 0.55);
+          addBeam(lastX, py, lastZ, nextX, py + (step % 2 ? 0.75 : -0.25), nextZ, 0.12, 0.32, 0xfff27a);
+          lastX = nextX; lastZ = nextZ;
+        }
+      }
+      addOrb(px + dx * 3, py, pz + dz * 3, 0.62, 0.42, 0xfff27a);
+    } else if (selectedFruit === 'hie') {
+      // Cristais de gelo surgem em linha e deixam um círculo congelado.
+      for (let i = 1; i <= 6; i++) {
+        const distance = i * 1.35;
+        const spike = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.52 + (i % 2) * 0.18, 0),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? 0xb8f5ff : 0x67cfff, transparent: true, opacity: 0.9 })
+        );
+        spike.position.set(px + dx * distance, groundY + 0.8, pz + dz * distance);
+        spike.rotation.set(0.35, i * 0.6, 0.4);
+        addSkillMesh(spike, 0.8, { vy: 0.25, spin: 0.8 });
+      }
+      addRing(px + dx * 4, groundY, pz + dz * 4, 1.6, 0.8, 0xa7f2ff);
+    } else if (selectedFruit === 'yami') {
+      // Vórtice escuro com órbitas que se fecham no centro.
+      addOrb(px + dx * 3.2, py, pz + dz * 3.2, 1.35, 0.82, 0x33204f);
+      for (let i = 0; i < 4; i++) {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(1.1 + i * 0.38, 0.075, 8, 36),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? 0x9b79d5 : 0x49316f, transparent: true, opacity: 0.82 })
+        );
+        ring.position.set(px + dx * 3.2, py + i * 0.18, pz + dz * 3.2);
+        ring.rotation.set(i * 0.4, 0, i * 0.55);
+        addSkillMesh(ring, 0.9, { expand: true, spin: i % 2 ? -3 : 3 });
+      }
+    } else if (selectedFruit === 'pika') {
+      // Feixe luminoso reto acompanhado por flashes laterais.
+      addBeam(px, py, pz, px + dx * 12, py + 0.1, pz + dz * 12, 0.34, 0.42, 0xfff6bd);
+      addBeam(px + Math.cos(player.yaw) * 0.55, py, pz - Math.sin(player.yaw) * 0.55,
+        px + dx * 11, py, pz + dz * 11, 0.12, 0.34, 0xffe16b);
+      addOrb(px + dx * 10, py, pz + dz * 10, 0.72, 0.38, 0xffffff);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const spark = new THREE.Mesh(new THREE.TetrahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({ color: 0xfff6bd }));
+        spark.position.set(px + dx * 8 + Math.cos(angle) * 0.9, py + Math.sin(angle) * 0.9, pz + dz * 8 + Math.sin(angle) * 0.9);
+        addSkillMesh(spark, 0.35, { vx: Math.cos(angle) * 2, vy: Math.sin(angle) * 2, vz: Math.sin(angle) * 2 });
+      }
+    }
+
+    const hits = damageEnemies(fruit.range, fruit.damage, selectedFruit === 'yami' ? 1.1 : 2.2);
+    notify3d(fruit.name + ' — ' + fruit.alias + ': ' + fruit.description + (hits ? ' Acertou ' + hits + ' alvo(s).' : ''));
   }
 
   function cycleFruit() {
