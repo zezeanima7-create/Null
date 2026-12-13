@@ -14,7 +14,10 @@
   const keys = new Set();
   const remotes = new Map();
   const pickups = [];
+  const enemies = [];
+  const effects = [];
   const clouds = [];
+  let attackCooldown = 0, powerCooldown = 0, attackSwing = 0;
   let scene, camera, renderer, clock;
   let avatar, rig, sea, seaBase;
   let enabled = false, started = false, raf = 0;
@@ -439,6 +442,146 @@
     return { group: group, targetX: data.x, targetZ: data.z };
   }
 
+  function makeEnemy(x, z, name, color, hp) {
+    const group = makeCharacter(color, 0x343d4c, 0xd9a77f, false);
+    group.position.set(x, terrainHeight(x, z), z);
+    group.scale.setScalar(1.05);
+    group.add(makeNameTag(name));
+    scene.add(group);
+    enemies.push({ group: group, x: x, z: z, homeX: x, homeZ: z, hp: hp, maxHp: hp, alive: true, hit: 0, phase: x * 0.13 + z });
+  }
+
+  function makeCombatIsland() {
+    makeEnemy(-13, 31, 'Bandido da Praia', 0xa75d3f, 70);
+    makeEnemy(17, 35, 'Pirata Novato', 0x4b719d, 85);
+    makeEnemy(30, -4, 'Guarda da Vila', 0x8b6846, 100);
+    makeEnemy(-34, 5, 'Ladrão do Mar', 0x7c5c9b, 90);
+  }
+
+  function showDamage(enemy, amount) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff2a6';
+    ctx.strokeStyle = '#542c26';
+    ctx.lineWidth = 6;
+    ctx.font = 'bold 42px Arial';
+    ctx.textAlign = 'center';
+    ctx.strokeText('-' + amount, 64, 46);
+    ctx.fillText('-' + amount, 64, 46);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false }));
+    sprite.position.set(enemy.group.position.x, enemy.group.position.y + 5.8, enemy.group.position.z);
+    sprite.scale.set(2.3, 1.15, 1);
+    scene.add(sprite);
+    effects.push({ object: sprite, life: 0.8, maxLife: 0.8, vy: 1.7 });
+  }
+
+  function damageEnemies(range, damage, knockback) {
+    let hits = 0;
+    enemies.forEach(enemy => {
+      if (!enemy.alive) return;
+      const dx = enemy.group.position.x - player.x;
+      const dz = enemy.group.position.z - player.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance > range) return;
+      enemy.hp = Math.max(0, enemy.hp - damage);
+      enemy.hit = 0.28;
+      enemy.group.position.x += (dx / (distance || 1)) * knockback;
+      enemy.group.position.z += (dz / (distance || 1)) * knockback;
+      showDamage(enemy, damage);
+      hits++;
+      if (enemy.hp <= 0) {
+        enemy.alive = false;
+        scene.remove(enemy.group);
+        notify3d('Inimigo derrotado! +25 XP e +15 moedas');
+      }
+    });
+    if (!hits) notify3d('Nenhum inimigo ao alcance.');
+    return hits;
+  }
+
+  function swordAttack() {
+    const now = performance.now();
+    if (now < attackCooldown) return;
+    attackCooldown = now + 520;
+    attackSwing = 0.32;
+    rig.arms[1].rotation.x = -1.8;
+    rig.arms[1].rotation.z = -0.8;
+    const blade = new THREE.Group();
+    const sword = addBox(blade, 0.16, 2.4, 0.22, 0xcbdce7, 0, 1.25, 0);
+    addBox(blade, 0.75, 0.16, 0.3, 0xd5a64a, 0, 0.15, 0);
+    blade.position.set(player.x + Math.sin(player.yaw) * 1.0, player.y + 2.4, player.z + Math.cos(player.yaw) * 1.0);
+    blade.rotation.z = -0.35;
+    blade.rotation.y = player.yaw;
+    scene.add(blade);
+    effects.push({ object: blade, life: 0.22, maxLife: 0.22, vy: 0, swing: true });
+    damageEnemies(5.3, 24, 1.2);
+  }
+
+  function fruitPower() {
+    const now = performance.now();
+    if (now < powerCooldown) { notify3d('Poder recarregando...'); return; }
+    powerCooldown = now + 2600;
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0x36d8f4, transparent: true, opacity: 0.72, wireframe: true })
+    );
+    orb.position.set(player.x, player.y + 2.2, player.z);
+    scene.add(orb);
+    effects.push({ object: orb, life: 0.65, maxLife: 0.65, expand: true });
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1, 0.12, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0x8ff7ff, transparent: true, opacity: 0.9 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(player.x, terrainHeight(player.x, player.z) + 0.25, player.z);
+    scene.add(ring);
+    effects.push({ object: ring, life: 0.65, maxLife: 0.65, expand: true });
+    const hits = damageEnemies(9, 38, 2.8);
+    if (hits) notify3d('Poder da Maré! Acertou ' + hits + ' inimigo(s).');
+    else notify3d('Poder da Maré ativado!');
+  }
+
+  function updateCombat(dt, t) {
+    if (attackSwing > 0) {
+      attackSwing = Math.max(0, attackSwing - dt);
+      if (!attackSwing) {
+        rig.arms[1].rotation.x = 0;
+        rig.arms[1].rotation.z = 0;
+      }
+    }
+    enemies.forEach(enemy => {
+      if (!enemy.alive) return;
+      enemy.hit = Math.max(0, enemy.hit - dt);
+      const distance = Math.hypot(enemy.group.position.x - player.x, enemy.group.position.z - player.z);
+      if (distance > 4.8) {
+        enemy.group.position.x += (enemy.homeX - enemy.group.position.x) * Math.min(1, dt * 1.5);
+        enemy.group.position.z += (enemy.homeZ - enemy.group.position.z) * Math.min(1, dt * 1.5);
+      }
+      enemy.group.rotation.y = Math.atan2(player.x - enemy.group.position.x, player.z - enemy.group.position.z);
+      enemy.group.position.y = terrainHeight(enemy.group.position.x, enemy.group.position.z) + Math.sin(t * 2 + enemy.phase) * 0.035;
+      enemy.group.userData.body.position.y = 1.95 + (enemy.hit ? 0.16 : 0);
+    });
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const fx = effects[i];
+      fx.life -= dt;
+      if (fx.expand) {
+        const progress = 1 - Math.max(0, fx.life) / fx.maxLife;
+        const scale = 1 + progress * (fx.object.isTorus ? 9 : 5);
+        fx.object.scale.setScalar(scale);
+        if (fx.object.material) fx.object.material.opacity = Math.max(0, 1 - progress);
+      }
+      if (fx.vy) fx.object.position.y += fx.vy * dt;
+      if (fx.swing) fx.object.rotation.x += dt * 7;
+      if (fx.life <= 0) {
+        scene.remove(fx.object);
+        if (fx.object.geometry) fx.object.geometry.dispose();
+        if (fx.object.material) fx.object.material.dispose();
+        effects.splice(i, 1);
+      }
+    }
+  }
+
   function makePickup(x, z, kind) {
     const group = new THREE.Group();
     group.position.set(x, terrainHeight(x, z) + 1.35, z);
@@ -468,6 +611,7 @@
     makeCloud(-72, 29, 98, 2.6);
 
     makeLocalAvatar();
+    makeCombatIsland();
     makePickup(7, 19, 'coin');
     makePickup(-8, 25, 'fruit');
     makePickup(24, 12, 'coin');
@@ -489,9 +633,9 @@
     ui.className = 'mo3d-ui';
     ui.innerHTML =
       '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div><button class="mo3d-exit" type="button">SAIR DO 3D ✕</button></div>' +
-      '<div class="mo3d-hint">Arraste a direita para girar a câmera · WASD para andar</div>' +
+      '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
-      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">INTERAGIR</button><button class="mo3d-action" data-act="camera">CENTRALIZAR CÂMERA</button></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
     ui.querySelector('.mo3d-exit').addEventListener('click', () => modeButton.click());
@@ -499,6 +643,8 @@
     ui.querySelector('[data-act="jump"]').addEventListener('pointerup', () => { input.jump = false; });
     ui.querySelector('[data-act="jump"]').addEventListener('pointercancel', () => { input.jump = false; });
     ui.querySelector('[data-act="interact"]').addEventListener('click', interact);
+    ui.querySelector('[data-act="attack"]').addEventListener('pointerdown', e => { e.preventDefault(); swordAttack(); });
+    ui.querySelector('[data-act="power"]').addEventListener('pointerdown', e => { e.preventDefault(); fruitPower(); });
     ui.querySelector('[data-act="camera"]').addEventListener('click', () => { cameraYaw = 0; cameraPitch = 0.24; notify3d('Câmera centralizada.'); });
     joystick = ui.querySelector('.mo3d-controls');
     joystickKnob = ui.querySelector('.mo3d-knob');
@@ -763,6 +909,7 @@
     updateCamera(dt);
     updateWater(t);
     updatePickups(t, dt);
+    updateCombat(dt, t);
     updateRemotePlayers(dt);
     clouds.forEach(c => { c.group.position.x = c.x + Math.sin(t * 0.08 + c.phase) * 3; });
     sendPosition(t);
@@ -775,6 +922,8 @@
     keys.add(key);
     if (key === ' ' || key === 'space') input.jump = true;
     if (key === 'e') interact();
+    if (key === 'j' || key === 'f') swordAttack();
+    if (key === 'q') fruitPower();
   };
   const onKeyUp = e => {
     const key = e.key.toLowerCase();
