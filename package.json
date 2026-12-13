@@ -1,0 +1,16 @@
+{
+  "name": "meme-ocean",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Meme Ocean game server",
+  "main": "null.js",
+  "scripts": {
+    "start": "node null.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
