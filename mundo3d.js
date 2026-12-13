@@ -1178,7 +1178,32 @@
   }
 
   modeButton.addEventListener('click', () => { if (!enabled) activate(); });
-  host.style.display = 'none';
-  // O jogo inicia diretamente no mundo 3D; a experiência 2D não é mais a tela principal.
-  window.addEventListener('load', () => { window.setTimeout(() => activate(), 120); }, { once: true });
+  host.style.display = 'block';
+  map2d.style.display = 'none';
+  // Inicialização resiliente: o script pode ser carregado depois do evento load.
+  function boot3D() {
+    if (enabled) return;
+    const start = () => {
+      const ok = activate();
+      if (!ok) {
+        host.style.display = 'block';
+        map2d.style.display = 'none';
+        const status = document.getElementById('toast');
+        if (status) {
+          status.textContent = 'Carregando mundo 3D... toque para tentar novamente se não abrir.';
+          status.classList.add('show');
+        }
+      }
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(start);
+    else window.setTimeout(start, 80);
+  }
+  if (document.readyState === 'complete' || document.readyState === 'interactive') {
+    window.setTimeout(boot3D, 180);
+  } else {
+    document.addEventListener('DOMContentLoaded', () => window.setTimeout(boot3D, 180), { once: true });
+  }
+  window.addEventListener('pageshow', () => {
+    if (!enabled) window.setTimeout(boot3D, 180);
+  });
 })();
