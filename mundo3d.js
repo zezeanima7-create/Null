@@ -2,664 +2,847 @@
   'use strict';
 
   const host = document.getElementById('world3d');
-  const button = document.getElementById('mode3dBtn');
+  const modeButton = document.getElementById('mode3dBtn');
   const map2d = document.getElementById('world');
-  if (!host || !button || !map2d) return;
+  if (!host || !modeButton || !map2d || window.MemeOcean3D) return;
+  window.MemeOcean3D = true;
 
-  let renderer, scene, camera, avatar, sea, seaBase, clock, frame = 0;
-  let started = false, enabled = false;
-  const keys = new Set();
-  const moveButtons = new Map();
-  const pickups = [];
-  const remotePlayers = new Map();
-  let multiplayerSocket = null;
-  let multiplayerId = null;
-  let lastNetworkSend = 0;
-  const clouds = [];
-  const speed = 10;
-  const player = { x: 0, z: 8, moving: false };
   const THREE = window.THREE;
+  const WORLD = { minX: -112, maxX: 112, minZ: -112, maxZ: 138 };
+  const player = { x: 0, z: 18, yaw: Math.PI, moving: false, y: 0, vy: 0, onGround: true };
+  const input = { x: 0, z: 0, jump: false };
+  const keys = new Set();
+  const remotes = new Map();
+  const pickups = [];
+  const clouds = [];
+  let scene, camera, renderer, clock;
+  let avatar, rig, sea, seaBase;
+  let enabled = false, started = false, raf = 0;
+  let cameraYaw = 0, cameraPitch = 0.24;
+  let lastSend = 0, multiplayerSocket = null, multiplayerId = null;
+  let joystickPointer = null, lookPointer = null;
+  let messageTimer = 0;
+  let lastInteract = 0;
+  const speed = 12.5;
 
-  function notify(message) {
-    const toast = document.getElementById('toast');
-    if (toast) {
-      toast.textContent = message;
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2200);
-    }
+  const style = document.createElement('style');
+  style.id = 'meme-ocean-3d-style';
+  style.textContent = [
+    '#world3d.mo3d-full{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;max-height:none!important;min-height:0!important;aspect-ratio:auto!important;display:block!important;z-index:9999!important;border:0!important;border-radius:0!important;overflow:hidden!important;background:#79c7f2!important}',
+    '#world3d.mo3d-full canvas{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;touch-action:none!important}',
+    '.mo3d-ui{position:absolute;inset:0;z-index:3;pointer-events:none;color:#fff;font-family:Arial,sans-serif;text-shadow:0 2px 4px #132638;user-select:none}',
+    '.mo3d-ui button{pointer-events:auto;color:#fff;background:#102333b8;border:1px solid #ffffff75;border-radius:12px;font-weight:800;text-shadow:0 1px 3px #000;padding:10px 13px;backdrop-filter:blur(7px);touch-action:none}',
+    '.mo3d-head{position:absolute;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}',
+    '.mo3d-title{background:#102333a8;border:1px solid #ffffff45;border-radius:12px;padding:9px 13px;font-size:12px;letter-spacing:1px}',
+    '.mo3d-title b{display:block;font-size:16px;letter-spacing:.5px;color:#ffe4a0;margin-bottom:2px}',
+    '.mo3d-exit{font-size:12px}',
+    '.mo3d-controls{position:absolute;left:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:128px;height:128px;border-radius:50%;border:2px solid #ffffff65;background:#10233348;pointer-events:auto;touch-action:none}',
+    '.mo3d-knob{position:absolute;width:52px;height:52px;left:36px;top:36px;border-radius:50%;background:#ffffffb9;border:2px solid #fff;box-shadow:0 3px 14px #0005;pointer-events:none}',
+    '.mo3d-actions{position:absolute;right:18px;bottom:calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:10px}',
+    '.mo3d-action{min-width:86px;min-height:58px;font-size:12px!important}',
+    '.mo3d-action.primary{background:#247f9dcc;border-color:#a5f4f0}',
+    '.mo3d-message{position:absolute;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);padding:9px 15px;border-radius:10px;background:#102333d9;font-size:13px;opacity:0;transition:opacity .18s;white-space:nowrap}',
+    '.mo3d-message.show{opacity:1}',
+    '.mo3d-hint{position:absolute;left:50%;top:calc(68px + env(safe-area-inset-top));transform:translateX(-50%);font-size:11px;background:#10233370;border-radius:8px;padding:6px 10px;white-space:nowrap}',
+    '.mo3d-rotate{display:none;position:absolute;inset:0;background:#071a2ceF;z-index:8;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:20px;font-weight:800}',
+    '@media (orientation:portrait) and (pointer:coarse){.mo3d-rotate{display:flex}}',
+    '@media (pointer:fine){.mo3d-controls{opacity:.32;width:100px;height:100px}.mo3d-knob{width:42px;height:42px;left:27px;top:27px}.mo3d-actions{opacity:.85}}'
+  ].join('\n');
+  document.head.appendChild(style);
+
+  function mat(color, options) {
+    return new THREE.MeshLambertMaterial(Object.assign({ color: color }, options || {}));
   }
-
-  function material(color, roughness = 0.82) {
-    return new THREE.MeshStandardMaterial({ color, roughness });
-  }
-
-  function box(parent, w, h, d, color, x, y, z, mat = null) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || material(color));
+  function addBox(parent, w, h, d, color, x, y, z, materialOverride) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), materialOverride || mat(color));
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
   }
-
-  function sphere(parent, r, color, x, y, z, sx = 1, sy = 1, sz = 1) {
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), material(color));
+  function addSphere(parent, radius, color, x, y, z, sx, sy, sz, segments) {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, segments || 12, Math.max(8, (segments || 12) >> 1)), mat(color));
     mesh.position.set(x, y, z);
-    mesh.scale.set(sx, sy, sz);
+    mesh.scale.set(sx || 1, sy || 1, sz || 1);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
   }
+  function addCylinder(parent, top, bottom, height, color, x, y, z, sides) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, height, sides || 10), mat(color));
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  function addCone(parent, radius, height, color, x, y, z, sides) {
+    const mesh = new THREE.Mesh(new THREE.ConeGeometry(radius, height, sides || 7), mat(color));
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  function smooth(a, b, v) {
+    const t = clamp((v - a) / (b - a), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+  function islandField(x, z) {
+    const a = Math.hypot(x / 72, z / 63);
+    const b = Math.hypot((x - 48) / 43, (z + 8) / 42);
+    const c = Math.hypot((x + 49) / 34, (z + 12) / 35);
+    return Math.min(a, b, c) + Math.sin(x * 0.16) * 0.025 + Math.cos(z * 0.13) * 0.022;
+  }
+  function terrainHeight(x, z) {
+    const field = islandField(x, z);
+    if (field > 1.08) return -7;
+    const coast = smooth(1.08, 0.70, field);
+    const mountain = Math.exp(-((x + 34) * (x + 34) + (z + 26) * (z + 26)) / 650) * 17;
+    const hill = Math.exp(-((x - 42) * (x - 42) + (z + 10) * (z + 10)) / 1250) * 5;
+    const low = 0.65 + Math.sin(x * 0.11) * 0.25 + Math.cos(z * 0.10) * 0.2;
+    return -1.7 + coast * (2.6 + low + mountain + hill);
+  }
+  function seeded(i) {
+    const n = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+    return n - Math.floor(n);
+  }
 
-  function makePalm(x, z, scale = 1) {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    g.scale.setScalar(scale);
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.26, 0.42, 5.8, 9),
-      material(0x96613b)
-    );
-    trunk.position.y = 2.7;
-    trunk.rotation.z = -0.08;
-    trunk.castShadow = true;
-    g.add(trunk);
-    const top = new THREE.Group();
-    top.position.y = 5.45;
-    g.add(top);
-    for (let i = 0; i < 7; i++) {
-      const leaf = new THREE.Mesh(
-        new THREE.ConeGeometry(0.72, 4.9, 7),
-        material(i % 2 ? 0x258b58 : 0x39a966)
+  function makeOcean() {
+    const width = 720, depth = 820, sx = 72, sz = 82;
+    const geo = new THREE.PlaneGeometry(width, depth, sx, sz);
+    geo.rotateX(-Math.PI / 2);
+    seaBase = Float32Array.from(geo.attributes.position.array);
+    const waterMat = new THREE.MeshLambertMaterial({ color: 0x218fca, transparent: true, opacity: 0.98 });
+    sea = new THREE.Mesh(geo, waterMat);
+    sea.position.set(0, -1.45, 10);
+    sea.receiveShadow = true;
+    scene.add(sea);
+
+    // Reflexos largos e discretos sobre a superfície do mar.
+    for (let i = 0; i < 22; i++) {
+      const patch = new THREE.Mesh(
+        new THREE.CircleGeometry(1 + seeded(i) * 2.4, 16),
+        new THREE.MeshBasicMaterial({ color: i % 2 ? 0x78d4e8 : 0xb0ebee, transparent: true, opacity: 0.12, depthWrite: false })
       );
-      leaf.position.y = -1.85;
-      leaf.rotation.z = Math.PI / 2 + (Math.PI * 2 * i / 7);
-      leaf.rotation.x = 0.25;
-      leaf.scale.set(0.55, 1, 1.25);
-      leaf.castShadow = true;
-      top.add(leaf);
+      patch.rotation.x = -Math.PI / 2;
+      patch.position.set((seeded(i + 30) - 0.5) * 260, -1.38, (seeded(i + 60) - 0.5) * 280);
+      patch.scale.set(2.4 + seeded(i + 90) * 2.4, 1, 0.55 + seeded(i + 120) * 0.6);
+      scene.add(patch);
     }
-    scene.add(g);
   }
 
-  function makeCloud(x, y, z, scale = 1) {
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-    group.scale.setScalar(scale);
-    const white = material(0xffffff, 1);
-    [[0,0,0,1.4],[1.2,0.1,0.1,1],[-1.1,-0.1,0.1,0.9],[0.25,0.55,0,1.05]].forEach(p => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(p[3], 16, 12), white);
-      m.position.set(p[0], p[1], p[2]);
-      group.add(m);
-    });
-    scene.add(group);
-    clouds.push({ group, x, z, drift: 0.25 + Math.random() * 0.2 });
-  }
-
-
-  // Cenário premium: detalhes de praia, cais, pedras, flores e iluminação.
-  function makeCylinder(parent, top, bottom, height, color, x, y, z, segments = 12) {
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(top, bottom, height, segments),
-      material(color)
-    );
-    mesh.position.set(x, y, z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
-
-  function makeLog(parent, x1, y1, z1, x2, y2, z2, radius, color) {
-    const a = new THREE.Vector3(x1, y1, z1);
-    const b = new THREE.Vector3(x2, y2, z2);
-    const direction = new THREE.Vector3().subVectors(b, a);
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.82, radius, direction.length(), 8),
-      material(color)
-    );
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
-    mesh.castShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
-
-  function makeFlower(x, z, color, size = 1) {
-    const group = new THREE.Group();
-    group.position.set(x, 0.78, z);
-    group.scale.setScalar(size);
-    makeCylinder(group, 0.035, 0.05, 0.48, 0x347c43, 0, 0.22, 0, 7);
-    const center = sphere(group, 0.12, 0xffd45c, 0, 0.52, 0, 1, 0.8, 1);
-    center.castShadow = false;
-    for (let i = 0; i < 5; i++) {
-      const a = i * Math.PI * 2 / 5;
-      const petal = sphere(group, 0.16, color, Math.cos(a) * 0.16, 0.53, Math.sin(a) * 0.16, 1.2, 0.7, 1);
-      petal.castShadow = false;
-    }
-    scene.add(group);
-  }
-
-  function makeReed(x, z, height = 1) {
-    const group = new THREE.Group();
-    group.position.set(x, 0.72, z);
-    for (let i = 0; i < 3; i++) {
-      const stem = makeCylinder(group, 0.025, 0.04, height * (0.7 + i * 0.12), 0x47884b, (i - 1) * 0.13, height * 0.34, 0, 6);
-      stem.rotation.z = (i - 1) * 0.16;
-      const tip = sphere(group, 0.13, 0x8a6848, (i - 1) * 0.13, height * 0.72, 0, 0.7, 1.5, 0.7);
-      tip.castShadow = false;
-    }
-    scene.add(group);
-  }
-
-  function makeDock() {
-    const dock = new THREE.Group();
-    dock.position.set(7.2, 0.48, 8.8);
-    dock.rotation.y = -0.48;
-    const wood = material(0x9b633b);
-    for (let i = 0; i < 7; i++) {
-      const plank = box(dock, 1.05, 0.18, 5.8, 0x9b633b, (i - 3) * 0.98, 0, 0, wood);
-      plank.castShadow = true;
-    }
-    for (let x of [-2.8, 2.8]) {
-      for (let z of [-2.3, 2.3]) {
-        makeCylinder(dock, 0.16, 0.2, 1.5, 0x70452e, x, -0.55, z, 8);
+  function makeTerrain() {
+    const nx = 124, nz = 138;
+    const minX = -126, maxX = 126, minZ = -130, maxZ = 150;
+    const positions = [], colors = [], indices = [];
+    const color = new THREE.Color();
+    const vertexField = [];
+    for (let iz = 0; iz <= nz; iz++) {
+      const z = minZ + (maxZ - minZ) * iz / nz;
+      for (let ix = 0; ix <= nx; ix++) {
+        const x = minX + (maxX - minX) * ix / nx;
+        const field = islandField(x, z);
+        const y = terrainHeight(x, z);
+        positions.push(x, y, z);
+        vertexField.push(field);
+        const noise = Math.sin(x * 0.31) * Math.cos(z * 0.23);
+        if (field > 0.91) color.set(0xe8d39b);
+        else if (y > 10.5) color.set(noise > 0 ? 0x92928a : 0x777f78);
+        else if (Math.abs(x) < 22 && Math.abs(z) < 20) color.set(noise > 0.1 ? 0xb7a77f : 0xa99a75);
+        else if (field > 0.80) color.set(noise > 0.2 ? 0x63ac59 : 0x75b85f);
+        else color.set(noise > 0.15 ? 0x36894c : 0x459d52);
+        colors.push(color.r, color.g, color.b);
       }
     }
-    // Boias de segurança nas laterais do cais.
-    [-2.2, 2.2].forEach((z, i) => {
-      const buoy = new THREE.Mesh(
-        new THREE.TorusGeometry(0.34, 0.12, 8, 18),
-        material(i ? 0xffd45d : 0xff795e)
-      );
-      buoy.position.set(i ? 3.15 : -3.15, 0.35, z);
-      buoy.rotation.x = Math.PI / 2;
-      dock.add(buoy);
-    });
-    scene.add(dock);
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const a = iz * (nx + 1) + ix;
+        const b = a + 1;
+        const c = a + nx + 1;
+        const d = c + 1;
+        const centerField = (vertexField[a] + vertexField[b] + vertexField[c] + vertexField[d]) * 0.25;
+        if (centerField > 1.075) continue;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const ground = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    ground.receiveShadow = true;
+    ground.castShadow = true;
+    scene.add(ground);
+
+    // Pequenas formações rochosas na transição da praia.
+    for (let i = 0; i < 36; i++) {
+      const angle = i * 2.399;
+      const radius = 56 + (i % 5) * 7;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius * 0.88;
+      if (islandField(x, z) > 1.03 || Math.abs(x) < 25 && Math.abs(z) < 22) continue;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.7 + seeded(i) * 0.8, 0), mat(i % 2 ? 0x7d877e : 0x969587));
+      rock.position.set(x, terrainHeight(x, z) + 0.25, z);
+      rock.scale.set(1.4, 0.8, 1.1);
+      rock.rotation.set(seeded(i + 2), seeded(i + 3), seeded(i + 4));
+      rock.castShadow = true;
+      scene.add(rock);
+    }
   }
 
-  function makeRockCluster(x, z, scale = 1) {
+  function makePalm(x, z, scale) {
+    const y = terrainHeight(x, z);
     const group = new THREE.Group();
-    group.position.set(x, 0.65, z);
-    group.scale.setScalar(scale);
-    const shades = [0x71877d, 0x87958b, 0x5c756d, 0xa0a18a];
-    for (let i = 0; i < 5; i++) {
-      const rock = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.55 + (i % 3) * 0.2, 0),
-        material(shades[i % shades.length])
-      );
-      rock.position.set(Math.sin(i * 2.4) * 0.72, (i % 2) * 0.24, Math.cos(i * 2.4) * 0.65);
-      rock.rotation.set(i * 0.3, i * 0.7, i * 0.2);
-      rock.scale.set(1.15, 0.72 + (i % 2) * 0.25, 0.9);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
-      group.add(rock);
+    group.position.set(x, y, z);
+    group.scale.setScalar(scale || 1);
+    const trunk = addCylinder(group, 0.25, 0.42, 5.8, 0x805333, 0, 2.8, 0, 7);
+    trunk.rotation.z = -0.08;
+    for (let i = 0; i < 7; i++) {
+      const a = i * Math.PI * 2 / 7;
+      const leaf = addCone(group, 0.62, 4.8, i % 2 ? 0x247c48 : 0x329b55, Math.sin(a) * 1.35, 5.3, Math.cos(a) * 1.35, 6);
+      leaf.rotation.z = Math.cos(a) * 0.95;
+      leaf.rotation.x = Math.sin(a) * 0.95;
+      leaf.scale.set(0.72, 1, 1.0);
+    }
+    addSphere(group, 0.48, 0x438b45, 0, 5.4, 0, 1.2, 0.8, 1.2, 8);
+    scene.add(group);
+  }
+
+  function makeTree(x, z, scale, tone) {
+    const y = terrainHeight(x, z);
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    group.scale.setScalar(scale || 1);
+    addCylinder(group, 0.24, 0.38, 3.6, 0x795032, 0, 1.8, 0, 7);
+    addCone(group, 2.35, 4.4, tone || 0x2c8347, 0, 4.4, 0, 7);
+    addCone(group, 1.75, 3.2, 0x3d9b51, 0, 5.7, 0, 7);
+    scene.add(group);
+  }
+
+  function makeHouse(x, z, variant) {
+    const y = terrainHeight(x, z);
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    const wallColor = [0xc28c55, 0xd3b477, 0x9f754d, 0xc7a06c][variant % 4];
+    const roofColor = [0x9a4938, 0x654b3d, 0x3b5661][variant % 3];
+    addBox(group, 8, 5.2, 7, wallColor, 0, 2.6, 0);
+    const roof = addCone(group, 6.4, 3.6, roofColor, 0, 6.6, 0, 4);
+    roof.rotation.y = Math.PI / 4;
+    addBox(group, 1.25, 2.5, 0.16, 0x53351f, 0, 1.25, 3.58);
+    for (const side of [-2.35, 2.35]) {
+      addBox(group, 1.15, 1.15, 0.15, 0x77c5d8, side, 3.15, 3.6);
+      addBox(group, 1.35, 0.13, 0.2, 0x63432a, side, 3.15, 3.72);
+      addBox(group, 0.12, 1.3, 0.2, 0x63432a, side, 3.15, 3.72);
     }
     scene.add(group);
   }
 
-  function makeLantern(x, z) {
+  function makeLamp(x, z) {
+    const y = terrainHeight(x, z);
     const group = new THREE.Group();
-    group.position.set(x, 0.75, z);
-    makeCylinder(group, 0.12, 0.18, 1.6, 0x62452f, 0, 0.8, 0, 8);
-    const cage = new THREE.Mesh(
-      new THREE.BoxGeometry(0.52, 0.62, 0.52),
-      new THREE.MeshStandardMaterial({ color: 0x243b4b, metalness: 0.55, roughness: 0.35 })
-    );
-    cage.position.y = 1.75;
-    group.add(cage);
-    const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.19, 12, 10),
-      new THREE.MeshBasicMaterial({ color: 0xffd77a })
-    );
-    glow.position.y = 1.75;
-    group.add(glow);
-    const light = new THREE.PointLight(0xffc66e, 0.65, 7);
-    light.position.y = 1.8;
+    group.position.set(x, y, z);
+    addCylinder(group, 0.14, 0.2, 3.8, 0x533b2b, 0, 1.9, 0, 8);
+    addBox(group, 0.95, 0.85, 0.95, 0x263c47, 0, 3.9, 0);
+    addSphere(group, 0.22, 0xffdd90, 0, 3.9, 0, 1, 1, 1, 10);
+    const light = new THREE.PointLight(0xffcc77, 0.7, 10);
+    light.position.set(0, 4, 0);
     group.add(light);
     scene.add(group);
   }
 
-  function makeBeachDetails() {
-    // Faixa de areia com conchas e pequenas marcas naturais.
-    for (let i = 0; i < 34; i++) {
-      const a = i * 2.399;
-      const r = 11.4 + (i % 4) * 0.65;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r * 0.82;
-      if (x < -8 && z < -5) continue;
-      const shell = new THREE.Mesh(
-        new THREE.SphereGeometry(0.13 + (i % 3) * 0.035, 10, 8),
-        material(i % 2 ? 0xf6dfb5 : 0xd9a7a0)
-      );
-      shell.position.set(x, 0.78, z);
-      shell.scale.set(1.4, 0.45, 0.8);
-      shell.rotation.y = a;
-      shell.castShadow = false;
-      scene.add(shell);
-    }
-
-    const flowerColors = [0xff8eb0, 0xffdf70, 0xc8a4ff, 0xffffff];
-    for (let i = 0; i < 20; i++) {
-      const a = i * 2.4;
-      const r = 6.2 + (i % 4) * 1.1;
-      makeFlower(Math.cos(a) * r, Math.sin(a) * r * 0.78, flowerColors[i % flowerColors.length], 0.65 + (i % 3) * 0.16);
-    }
+  function makeTown() {
+    // Praça central e caminho de pedra.
+    addBox(scene, 28, 0.22, 24, 0xb4a27c, 0, terrainHeight(0, 0) + 0.12, 0);
     for (let i = 0; i < 9; i++) {
-      const a = i * 2.1;
-      const r = 9.5 + (i % 3);
-      makeReed(Math.cos(a) * r, Math.sin(a) * r * 0.8, 0.8 + (i % 3) * 0.2);
+      const z = 14 + i * 3.4;
+      const stone = addBox(scene, 4.8, 0.16, 2.7, 0xc8b58d, 0, terrainHeight(0, z) + 0.15, z);
+      stone.rotation.y = (i % 3 - 1) * 0.06;
+    }
+    makeHouse(-20, -10, 0);
+    makeHouse(18, -14, 1);
+    makeHouse(-22, 16, 2);
+    makeHouse(21, 17, 3);
+    makeHouse(-2, -30, 0);
+    makeHouse(29, 1, 1);
+    for (const p of [[-30, -22], [29, -25], [-31, 27], [31, 27], [0, -38]]) makeLamp(p[0], p[1]);
+
+    // Muralha baixa e torres decorativas em volta do povoado.
+    const wallMat = mat(0x9d8c70);
+    const sections = [
+      [-31, -8, 1.1, 21], [31, -8, 1.1, 21],
+      [-15, -30, 29, 1.1], [15, 30, 29, 1.1]
+    ];
+    sections.forEach(s => {
+      const wall = addBox(scene, s[2], 2.2, s[3], 0x98866d, s[0], terrainHeight(s[0], s[1]) + 1.1, s[1], wallMat);
+      wall.castShadow = true;
+    });
+    for (const p of [[-31, -30], [31, -30], [-31, 30], [31, 30]]) {
+      addCylinder(scene, 1.2, 1.4, 7.5, 0x8e653f, p[0], terrainHeight(p[0], p[1]) + 3.7, p[1], 8);
+      addCone(scene, 1.9, 2.4, 0x9a4736, p[0], terrainHeight(p[0], p[1]) + 8.4, p[1], 5);
     }
   }
 
-  function makeIslandLandmarks() {
-    makeDock();
-    makeLantern(-8.2, 6.8);
-    makeLantern(8.5, -6.4);
-    makeRockCluster(-10.5, -2.5, 1.2);
-    makeRockCluster(10.4, 3.2, 0.9);
-    makeRockCluster(-2.5, 10.1, 0.8);
-    makeBeachDetails();
-
-    // Pequeno caminho de pedras até a cabana.
+  function makeDockAndLighthouse() {
+    // Píer de madeira com pilares visíveis na água.
+    const dockZ = 66;
     for (let i = 0; i < 8; i++) {
-      const stone = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42, 0.48, 0.12, 8),
-        material(0xb9aa8d)
-      );
-      stone.position.set(-1.8 + i * 0.55, 0.79, 5.2 - i * 0.72);
-      stone.rotation.y = i * 0.4;
-      stone.receiveShadow = true;
-      scene.add(stone);
+      addBox(scene, 7.2, 0.38, 3.1, i % 2 ? 0x98653d : 0xa87547, 0, 0.45, 47 + i * 3.2);
+    }
+    for (const x of [-3, 3]) {
+      for (let z = 48; z <= 70; z += 6) addCylinder(scene, 0.2, 0.25, 2.4, 0x69472e, x, -0.4, z, 8);
+      addCylinder(scene, 0.12, 0.12, 1.2, 0x765034, x, 1.1, 48, 8);
+    }
+    for (let i = 0; i < 4; i++) {
+      const post = addCylinder(scene, 0.12, 0.13, 1.1, 0x6e4930, -3, 1.0, 52 + i * 5.5, 8);
+      post.position.x = i % 2 ? 3 : -3;
+    }
+
+    // Farol alto na ponta da enseada.
+    const lx = 70, lz = -18, ly = terrainHeight(lx, lz);
+    addCylinder(scene, 2.2, 3.2, 13, 0xe9e1cb, lx, ly + 6.5, lz, 12);
+    addCylinder(scene, 2.6, 2.4, 1.1, 0x9d4638, lx, ly + 13.2, lz, 12);
+    addCylinder(scene, 1.9, 1.9, 1.4, 0x324956, lx, ly + 14.2, lz, 10);
+    addCone(scene, 2.8, 2.7, 0x923e35, lx, ly + 16.2, lz, 8);
+    const beacon = new THREE.PointLight(0xffe4a0, 1.1, 55);
+    beacon.position.set(lx, ly + 14, lz);
+    scene.add(beacon);
+  }
+
+  function makeMountainAndVegetation() {
+    const peakX = -36, peakZ = -28, baseY = terrainHeight(peakX, peakZ);
+    addCone(scene, 17, 28, 0x687768, peakX, baseY + 11, peakZ, 7);
+    addCone(scene, 10, 18, 0x7d8b7d, peakX + 5, baseY + 8, peakZ + 3, 6);
+    addCone(scene, 7, 13, 0xd5d5cc, peakX - 3, baseY + 13, peakZ - 4, 6);
+    for (let i = 0; i < 44; i++) {
+      const x = -66 + seeded(i + 210) * 132;
+      const z = -70 + seeded(i + 270) * 125;
+      if (islandField(x, z) > 0.89) continue;
+      if (Math.abs(x) < 34 && Math.abs(z) < 37) continue;
+      if (x > 55 && z < 8) continue;
+      if (i % 3 === 0) makePalm(x, z, 0.62 + seeded(i + 330) * 0.45);
+      else makeTree(x, z, 0.65 + seeded(i + 330) * 0.55, i % 2 ? 0x2d8147 : 0x368c4c);
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = -70 + seeded(i + 400) * 140;
+      const z = -80 + seeded(i + 470) * 130;
+      if (islandField(x, z) > 0.9) continue;
+      const y = terrainHeight(x, z);
+      addSphere(scene, 0.55 + seeded(i + 510), 0x8e978d, x, y + 0.45, z, 1.5, 0.8, 1.15, 8);
     }
   }
 
-  function makeFarIsland(x, z, radius, tint, palmCount = 2) {
-    const island = new THREE.Group();
-    island.position.set(x, -0.7, z);
-    const sand = new THREE.Mesh(new THREE.SphereGeometry(radius, 28, 18), material(0xd7bd83));
-    sand.scale.set(1, 0.42, 0.82);
-    sand.position.y = -0.2;
-    island.add(sand);
-    const green = new THREE.Mesh(new THREE.SphereGeometry(radius * 0.78, 28, 16), material(tint));
-    green.scale.set(1, 0.42, 0.82);
-    green.position.y = 0.05;
-    island.add(green);
-    for (let i = 0; i < palmCount; i++) {
-      const palm = new THREE.Group();
-      palm.position.set((i - (palmCount - 1) / 2) * radius * 0.55, radius * 0.28, 0);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, radius * 0.72, 7), material(0x95613e));
-      trunk.position.y = radius * 0.36;
-      trunk.rotation.z = -0.1;
-      palm.add(trunk);
-      for (let j = 0; j < 5; j++) {
-        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.32, radius * 0.65, 6), material(0x32945c));
-        leaf.position.y = radius * 0.72;
-        leaf.rotation.z = Math.PI / 2 + j * Math.PI * 2 / 5;
-        palm.add(leaf);
-      }
-      island.add(palm);
-    }
-    scene.add(island);
+  function makeBoat() {
+    const boat = new THREE.Group();
+    boat.position.set(14, -0.4, 72);
+    boat.rotation.y = -0.18;
+    addBox(boat, 4.2, 0.55, 10, 0x794b2d, 0, 0, 0);
+    addBox(boat, 3.1, 0.45, 7.7, 0xa66c3d, 0, 0.28, 0);
+    addCylinder(boat, 0.14, 0.18, 6.2, 0x67432a, 0, 3.3, -0.4, 8);
+    const sail = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 5.2), new THREE.MeshLambertMaterial({ color: 0xf2e4bd, side: THREE.DoubleSide }));
+    sail.position.set(0, 4.2, -0.35);
+    sail.rotation.y = Math.PI / 2;
+    boat.add(sail);
+    scene.add(boat);
   }
 
-  function makeIsland() {
-    const beach = new THREE.Mesh(
-      new THREE.SphereGeometry(18, 48, 28),
-      material(0xe6c27a)
-    );
-    beach.scale.set(1, 0.4, 0.83);
-    beach.position.set(0, -0.3, 0);
-    beach.receiveShadow = true;
-    scene.add(beach);
-
-    const grass = new THREE.Mesh(
-      new THREE.SphereGeometry(15.3, 48, 24),
-      material(0x3b9c59)
-    );
-    grass.scale.set(1, 0.43, 0.84);
-    grass.position.set(0, 0.08, 0);
-    grass.receiveShadow = true;
-    scene.add(grass);
-
-    const inner = new THREE.Mesh(
-      new THREE.CircleGeometry(12.8, 48),
-      material(0x56b867)
-    );
-    inner.rotation.x = -Math.PI / 2;
-    inner.position.y = 0.7;
-    scene.add(inner);
-
-    for (let i = 0; i < 13; i++) {
-      const a = i * Math.PI * 2 / 13;
-      const radius = 10.7 + Math.sin(i * 2.1) * 1.5;
-      makePalm(Math.cos(a) * radius, Math.sin(a) * radius, 0.75 + (i % 3) * 0.12);
-    }
-
-    // Cabana colorida no centro da ilha.
-    box(scene, 4.2, 2.7, 3.6, 0xd9a35e, -4, 2.05, -2);
-    const roof = new THREE.Mesh(
-      new THREE.ConeGeometry(3.2, 2.4, 4),
-      material(0x9a4937)
-    );
-    roof.position.set(-4, 4.45, -2);
-    roof.rotation.y = Math.PI / 4;
-    roof.castShadow = true;
-    scene.add(roof);
-    box(scene, 0.9, 1.8, 0.14, 0x58351f, -4, 1.55, -3.83);
-
-    // Pedras e arbustos.
-    for (let i = 0; i < 18; i++) {
-      const a = i * 2.399;
-      const r = 7 + (i % 4) * 1.1;
-      const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      if (x < -7 && z < -5) continue;
-      sphere(scene, 0.65 + (i % 3) * 0.16, i % 2 ? 0x66806b : 0x7b8879, x, 0.72, z, 1.3, 0.8, 1);
-      if (i % 2 === 0) sphere(scene, 0.72, 0x31874c, x + 0.45, 1.15, z - 0.25, 1, 0.9, 1);
-    }
-
-    makeIslandLandmarks();
-
-    // Pequenas ilhas ao longe.
-    for (let i = 0; i < 7; i++) {
-      const a = i * Math.PI * 2 / 7;
-      const x = Math.cos(a) * (42 + (i % 2) * 8);
-      const z = Math.sin(a) * (42 + (i % 2) * 8);
-      const islet = new THREE.Mesh(
-        new THREE.SphereGeometry(7 + (i % 3), 24, 14),
-        material(0x4aa66b)
-      );
-      islet.scale.y = 0.4;
-      islet.position.set(x, -1.1, z);
-      scene.add(islet);
-    }
-    makeFarIsland(-48, -34, 9, 0x3e9c61, 3);
-    makeFarIsland(53, -16, 7, 0x4a9b68, 2);
-    makeFarIsland(-35, 48, 8, 0x438d59, 2);
-  }
-
-
-  function makeRemoteAvatar(data) {
+  function makeCloud(x, y, z, scale) {
     const group = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.25,1.55,.75), material(0xf0a34a));
-    body.position.y=1.95; group.add(body);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1,1,.9), material(0xf2bd91));
-    head.position.y=3.25; group.add(head);
-    group.position.set(data.x,0,data.z);
+    group.position.set(x, y, z);
+    group.scale.setScalar(scale || 1);
+    const cloudMat = mat(0xffffff);
+    [[0, 0, 0, 1.5], [1.25, 0.05, 0, 1], [-1.2, -0.05, 0, 0.95], [0.25, 0.55, 0, 1.1]].forEach(p => {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(p[3], 12, 9), cloudMat);
+      mesh.position.set(p[0], p[1], p[2]);
+      group.add(mesh);
+    });
     scene.add(group);
-    return group;
+    clouds.push({ group: group, x: x, phase: scale || 1 });
+  }
+
+  function makeCharacter(shirtColor, pantsColor, skinColor, isLocal) {
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    body.position.y = 1.95;
+    root.add(body);
+    const shirt = mat(shirtColor);
+    const pants = mat(pantsColor);
+    const skin = mat(skinColor);
+    const dark = mat(0x292a31);
+    const torso = addBox(body, 1.35, 1.7, 0.82, shirt, 0, 0, 0);
+    const neck = addBox(body, 0.38, 0.38, 0.38, skin, 0, 1.0, 0);
+    const head = addBox(body, 1.06, 1.02, 0.94, skin, 0, 1.72, 0);
+    addBox(body, 1.13, 0.22, 1.02, dark, 0, 2.23, 0);
+    addBox(body, 0.16, 0.15, 0.08, 0x1c2430, -0.23, 1.76, 0.5);
+    addBox(body, 0.16, 0.15, 0.08, 0x1c2430, 0.23, 1.76, 0.5);
+    addBox(body, 0.2, 0.06, 0.08, 0x6d3d35, 0, 1.47, 0.5);
+    addBox(body, 0.52, 0.08, 0.16, 0xf3ead7, 0, 1.34, 0.51);
+
+    const arms = [], legs = [];
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.93, 0.52, 0);
+      body.add(arm);
+      addBox(arm, 0.4, 1.22, 0.46, shirt, 0, -0.48, 0);
+      addBox(arm, 0.38, 0.34, 0.4, skin, 0, -1.15, 0);
+      arms.push(arm);
+
+      const leg = new THREE.Group();
+      leg.position.set(side * 0.37, -0.83, 0);
+      body.add(leg);
+      addBox(leg, 0.49, 1.15, 0.55, pants, 0, -0.48, 0);
+      addBox(leg, 0.55, 0.34, 0.8, 0x3c302b, 0, -1.13, 0.13);
+      legs.push(leg);
+    }
+    // Pequeno lenço e faixa no cabelo para destacar o avatar sem usar assets externos.
+    const band = addBox(body, 1.18, 0.16, 1.0, isLocal ? 0x21c6cf : 0xe2a84d, 0, 2.17, 0);
+    const knot = addBox(body, 0.28, 0.35, 0.22, isLocal ? 0x21c6cf : 0xe2a84d, -0.57, 1.95, -0.08);
+    root.userData.body = body;
+    root.userData.arms = arms;
+    root.userData.legs = legs;
+    root.userData.baseY = 0;
+    return root;
+  }
+
+  function makeNameTag(name) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(8,25,39,.72)';
+    ctx.beginPath(); ctx.roundRect(8, 7, 240, 50, 13); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 25px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(name || 'Aventureiro').slice(0, 16), 128, 40);
+    const texture = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
+    sprite.scale.set(4.1, 1.02, 1);
+    sprite.position.y = 4.65;
+    return sprite;
+  }
+
+  function makeLocalAvatar() {
+    avatar = makeCharacter(0x168ea5, 0x263d5a, 0xf2bd91, true);
+    avatar.position.set(player.x, 0, player.z);
+    scene.add(avatar);
+    rig = avatar.userData;
+  }
+  function makeRemoteAvatar(data) {
+    const group = makeCharacter(0xe29b45, 0x394760, 0xe8b88f, false);
+    group.position.set(data.x, 0, data.z);
+    group.add(makeNameTag(data.name));
+    scene.add(group);
+    return { group: group, targetX: data.x, targetZ: data.z };
+  }
+
+  function makePickup(x, z, kind) {
+    const group = new THREE.Group();
+    group.position.set(x, terrainHeight(x, z) + 1.35, z);
+    const color = kind === 'fruit' ? 0xf06c93 : 0xffd14e;
+    const orb = new THREE.Mesh(
+      kind === 'fruit' ? new THREE.DodecahedronGeometry(0.62, 0) : new THREE.TorusGeometry(0.48, 0.15, 9, 20),
+      new THREE.MeshLambertMaterial({ color: color, emissive: color, emissiveIntensity: 0.18 })
+    );
+    group.add(orb);
+    const light = new THREE.PointLight(color, 0.5, 5);
+    group.add(light);
+    scene.add(group);
+    pickups.push({ group: group, x: x, z: z, kind: kind, phase: x * 0.23 + z * 0.17, active: true });
+  }
+
+  function buildWorld() {
+    makeOcean();
+    makeTerrain();
+    makeMountainAndVegetation();
+    makeTown();
+    makeDockAndLighthouse();
+    makeBoat();
+
+    makeCloud(-95, 33, -85, 3.2);
+    makeCloud(72, 38, -110, 2.5);
+    makeCloud(110, 30, 58, 2.2);
+    makeCloud(-72, 29, 98, 2.6);
+
+    makeLocalAvatar();
+    makePickup(7, 19, 'coin');
+    makePickup(-8, 25, 'fruit');
+    makePickup(24, 12, 'coin');
+    makePickup(-24, 8, 'coin');
+  }
+
+  function notify3d(text) {
+    if (!uiMessage) return;
+    uiMessage.textContent = text;
+    uiMessage.classList.add('show');
+    clearTimeout(messageTimer);
+    messageTimer = setTimeout(() => uiMessage.classList.remove('show'), 1800);
+  }
+
+  let ui, uiMessage, joystick, joystickKnob, rotateHint;
+  function makeUI() {
+    if (ui) return;
+    ui = document.createElement('div');
+    ui.className = 'mo3d-ui';
+    ui.innerHTML =
+      '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div><button class="mo3d-exit" type="button">SAIR DO 3D ✕</button></div>' +
+      '<div class="mo3d-hint">Arraste a direita para girar a câmera · WASD para andar</div>' +
+      '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">INTERAGIR</button><button class="mo3d-action" data-act="camera">CENTRALIZAR CÂMERA</button></div>' +
+      '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
+    host.appendChild(ui);
+    ui.querySelector('.mo3d-exit').addEventListener('click', () => modeButton.click());
+    ui.querySelector('[data-act="jump"]').addEventListener('pointerdown', e => { e.preventDefault(); input.jump = true; });
+    ui.querySelector('[data-act="jump"]').addEventListener('pointerup', () => { input.jump = false; });
+    ui.querySelector('[data-act="jump"]').addEventListener('pointercancel', () => { input.jump = false; });
+    ui.querySelector('[data-act="interact"]').addEventListener('click', interact);
+    ui.querySelector('[data-act="camera"]').addEventListener('click', () => { cameraYaw = 0; cameraPitch = 0.24; notify3d('Câmera centralizada.'); });
+    joystick = ui.querySelector('.mo3d-controls');
+    joystickKnob = ui.querySelector('.mo3d-knob');
+    uiMessage = ui.querySelector('.mo3d-message');
+
+    joystick.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      joystickPointer = e.pointerId;
+      joystick.setPointerCapture(e.pointerId);
+      updateJoystick(e);
+    });
+    joystick.addEventListener('pointermove', e => {
+      if (e.pointerId === joystickPointer) updateJoystick(e);
+    });
+    const releaseStick = e => {
+      if (e.pointerId !== joystickPointer) return;
+      joystickPointer = null;
+      input.x = 0; input.z = 0;
+      joystickKnob.style.transform = 'translate(0px,0px)';
+    };
+    joystick.addEventListener('pointerup', releaseStick);
+    joystick.addEventListener('pointercancel', releaseStick);
+    rotateHint = ui.querySelector('.mo3d-hint');
+  }
+
+  function updateJoystick(e) {
+    const rect = joystick.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    const max = rect.width * 0.31;
+    const dx = e.clientX - cx, dy = e.clientY - cy;
+    const len = Math.hypot(dx, dy);
+    const scale = len > max ? max / len : 1;
+    const x = dx * scale, y = dy * scale;
+    joystickKnob.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+    input.x = x / max;
+    input.z = y / max;
   }
 
   function connectMultiplayer() {
     if (multiplayerSocket && multiplayerSocket.readyState <= 1) return;
+    if (!('WebSocket' in window)) { notify3d('Multiplayer não está disponível neste navegador.'); return; }
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    multiplayerSocket = new WebSocket(scheme + '//' + location.host + '/multiplayer');
-    multiplayerSocket.addEventListener('open', () => notify('Conectado ao multiplayer.'));
+    try {
+      multiplayerSocket = new WebSocket(scheme + '//' + location.host + '/multiplayer');
+    } catch (err) {
+      notify3d('Não foi possível iniciar o multiplayer.');
+      return;
+    }
+    multiplayerSocket.addEventListener('open', () => notify3d('Conectado ao oceano multiplayer.'));
     multiplayerSocket.addEventListener('message', event => {
-      let data; try { data=JSON.parse(event.data); } catch (_) { return; }
-      if (data.type === 'welcome') multiplayerId=data.id;
-      if (data.type === 'players' && Array.isArray(data.players)) {
-        const active = new Set();
-        data.players.forEach(p => {
-          if (p.id === multiplayerId) return;
-          active.add(p.id);
-          let entry=remotePlayers.get(p.id);
-          if (!entry) { entry={group:makeRemoteAvatar(p),name:p.name}; remotePlayers.set(p.id,entry); }
-          entry.group.position.set(p.x,0,p.z);
-          entry.name=p.name;
-        });
-        for (const [id,entry] of remotePlayers) if (!active.has(id)) {
-          scene.remove(entry.group); remotePlayers.delete(id);
+      let data;
+      try { data = JSON.parse(event.data); } catch (_) { return; }
+      if (data.type === 'welcome') multiplayerId = data.id;
+      if (data.type !== 'players' || !Array.isArray(data.players)) return;
+      const active = new Set();
+      data.players.forEach(p => {
+        if (!p || p.id === multiplayerId || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return;
+        active.add(p.id);
+        let entry = remotes.get(p.id);
+        if (!entry) {
+          entry = makeRemoteAvatar(p);
+          remotes.set(p.id, entry);
+        }
+        entry.targetX = p.x;
+        entry.targetZ = p.z;
+      });
+      for (const [id, entry] of remotes) {
+        if (!active.has(id)) {
+          scene.remove(entry.group);
+          remotes.delete(id);
         }
       }
     });
-    multiplayerSocket.addEventListener('close', () => notify('Multiplayer desconectado.'));
-    multiplayerSocket.addEventListener('error', () => notify('Não foi possível conectar ao multiplayer.'));
-  }
-
-  function makeAvatar() {
-    avatar = new THREE.Group();
-    const skin = material(0xf2bd91);
-    const shirt = material(0x16a8b7);
-    const pants = material(0x263a59);
-    const dark = material(0x202635);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.65, 0.78), shirt);
-    body.position.y = 2.0;
-    body.castShadow = true;
-    avatar.add(body);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.02, 0.92), skin);
-    head.position.y = 3.35;
-    head.castShadow = true;
-    avatar.add(head);
-
-    const hair = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.25, 0.98), dark);
-    hair.position.set(0, 3.91, 0);
-    avatar.add(hair);
-
-    const leftEye = sphere(avatar, 0.075, 0x17202b, -0.23, 3.45, 0.48, 1, 1, 0.35);
-    const rightEye = sphere(avatar, 0.075, 0x17202b, 0.23, 3.45, 0.48, 1, 1, 0.35);
-    leftEye.castShadow = rightEye.castShadow = false;
-
-    const legs = [];
-    [-0.38, 0.38].forEach(x => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.15, 0.54), pants);
-      leg.position.set(x, 0.75, 0);
-      leg.castShadow = true;
-      avatar.add(leg);
-      legs.push(leg);
+    multiplayerSocket.addEventListener('close', () => {
+      if (enabled) notify3d('Multiplayer desconectado.');
     });
-    const arms = [];
-    [-0.94, 0.94].forEach(x => {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.2, 0.42), shirt);
-      arm.position.set(x, 2.05, 0);
-      arm.castShadow = true;
-      avatar.add(arm);
-      arms.push(arm);
+    multiplayerSocket.addEventListener('error', () => {
+      if (enabled) notify3d('Sem conexão multiplayer. O modo solo continua disponível.');
     });
-    avatar.userData.legs = legs;
-    avatar.userData.arms = arms;
-    avatar.position.set(player.x, 0, player.z);
-    scene.add(avatar);
   }
 
-  function makePickup(x, z, color, type) {
-    const group = new THREE.Group();
-    group.position.set(x, 1.3, z);
-    const orb = new THREE.Mesh(
-      type === 'coin'
-        ? new THREE.TorusGeometry(0.48, 0.16, 10, 24)
-        : new THREE.SphereGeometry(0.52, 18, 14),
-      new THREE.MeshStandardMaterial({
-        color, emissive: color, emissiveIntensity: 0.22, metalness: type === 'coin' ? 0.55 : 0.05
-      })
-    );
-    if (type === 'fruit') orb.scale.set(0.85, 1.15, 0.85);
-    group.add(orb);
-    const glow = new THREE.PointLight(color, 0.55, 4);
-    group.add(glow);
-    scene.add(group);
-    pickups.push({ group, baseY: 1.3, phase: Math.random() * Math.PI * 2, orb });
-  }
-
-  function makeSea() {
-    const geometry = new THREE.PlaneGeometry(240, 240, 44, 44);
-    geometry.rotateX(-Math.PI / 2);
-    seaBase = Float32Array.from(geometry.attributes.position.array);
-    sea = new THREE.Mesh(
-      geometry,
-      new THREE.MeshStandardMaterial({
-        color: 0x168eb9, roughness: 0.35, metalness: 0.12,
-        transparent: true, opacity: 0.96
-      })
-    );
-    sea.position.y = -1.2;
-    sea.receiveShadow = true;
-    scene.add(sea);
-  }
-
-  function init() {
-    if (!THREE) {
-      notify('O modo 3D não carregou. Verifique sua conexão e tente novamente.');
-      return false;
-    }
+  function createScene() {
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x83d7ee);
-    scene.fog = new THREE.Fog(0x83d7ee, 70, 175);
+    scene.background = new THREE.Color(0x79c7f2);
+    scene.fog = new THREE.Fog(0x79c7f2, 105, 310);
 
-    camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 250);
-    camera.position.set(0, 12, 22);
+    camera = new THREE.PerspectiveCamera(66, 1, 0.1, 800);
+    camera.position.set(0, 8, 12);
 
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-    } catch (error) {
-      notify('Este navegador não conseguiu iniciar o modo 3D. Você ainda pode jogar no modo 2D.');
-      return false;
-    }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputEncoding = THREE.sRGBEncoding;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xd9f5ff, 0x42734c, 1.45));
-    const sun = new THREE.DirectionalLight(0xffedc8, 2.1);
-    sun.position.set(-24, 38, 18);
+    scene.add(new THREE.HemisphereLight(0xe8f7ff, 0x6c7655, 1.05));
+    const sun = new THREE.DirectionalLight(0xffefd0, 1.45);
+    sun.position.set(-55, 90, 42);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -35;
-    sun.shadow.camera.right = 35;
-    sun.shadow.camera.top = 35;
-    sun.shadow.camera.bottom = -35;
+    sun.shadow.camera.left = -105;
+    sun.shadow.camera.right = 105;
+    sun.shadow.camera.top = 105;
+    sun.shadow.camera.bottom = -105;
+    sun.shadow.bias = -0.0004;
     scene.add(sun);
 
-    makeSea();
-    makeIsland();
-    makeAvatar();
-    connectMultiplayer();
-
-    makePickup(5.5, 2.5, 0xffd34e, 'coin');
-    makePickup(-7.5, 4.0, 0x69e9ff, 'coin');
-    makePickup(2.0, -7.0, 0xff598e, 'fruit');
-    makePickup(9.5, -3.5, 0xffd34e, 'coin');
-
-    makeCloud(-30, 22, -28, 2.4);
-    makeCloud(24, 26, -36, 2);
-    makeCloud(38, 19, 20, 1.8);
-
+    buildWorld();
+    makeUI();
     clock = new THREE.Clock();
     resize();
     window.addEventListener('resize', resize);
-    started = true;
-    return true;
+    connectMultiplayer();
   }
 
   function resize() {
     if (!renderer || !camera) return;
-    const width = Math.max(1, host.clientWidth);
-    const height = Math.max(1, host.clientHeight);
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
 
-  function setKey(code, down) {
-    const key = code.toLowerCase();
-    if (down) keys.add(key);
-    else keys.delete(key);
+  function onLookStart(e) {
+    if (!enabled || !renderer || e.clientX < window.innerWidth * 0.38) return;
+    if (e.target.closest && e.target.closest('.mo3d-ui')) return;
+    lookPointer = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+  function onLookMove(e) {
+    if (!lookPointer || e.pointerId !== lookPointer.id) return;
+    const dx = e.clientX - lookPointer.x;
+    const dy = e.clientY - lookPointer.y;
+    lookPointer.x = e.clientX;
+    lookPointer.y = e.clientY;
+    cameraYaw -= dx * 0.006;
+    cameraPitch = clamp(cameraPitch + dy * 0.003, -0.05, 0.72);
+  }
+  function onLookEnd(e) {
+    if (lookPointer && e.pointerId === lookPointer.id) lookPointer = null;
   }
 
-  window.addEventListener('keydown', e => {
-    if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(e.key.toLowerCase())) {
-      setKey(e.key, true);
+  function readKeyboard() {
+    let x = input.x, z = input.z;
+    if (keys.has('a') || keys.has('arrowleft')) x -= 1;
+    if (keys.has('d') || keys.has('arrowright')) x += 1;
+    if (keys.has('w') || keys.has('arrowup')) z -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) z += 1;
+    const len = Math.hypot(x, z);
+    if (len > 1) { x /= len; z /= len; }
+    return { x: x, z: z };
+  }
+
+  function movePlayer(dt) {
+    const axis = readKeyboard();
+    const moving = Math.hypot(axis.x, axis.z) > 0.08;
+    player.moving = moving;
+    if (moving) {
+      const sin = Math.sin(cameraYaw), cos = Math.cos(cameraYaw);
+      const dx = axis.x * cos + axis.z * sin;
+      const dz = -axis.x * sin + axis.z * cos;
+      const nextX = clamp(player.x + dx * speed * dt, WORLD.minX, WORLD.maxX);
+      const nextZ = clamp(player.z + dz * speed * dt, WORLD.minZ, WORLD.maxZ);
+      if (islandField(nextX, nextZ) < 1.02) {
+        player.x = nextX;
+        player.z = nextZ;
+      }
+      player.yaw = Math.atan2(dx, dz);
     }
-  });
-  window.addEventListener('keyup', e => setKey(e.key, false));
-  window.addEventListener('blur', () => keys.clear());
 
-  document.querySelectorAll('[data-move]').forEach(btn => {
-    const key = ({ up:'w', down:'s', left:'a', right:'d' })[btn.dataset.move];
-    if (!key) return;
-    const down = e => { e.preventDefault(); keys.add(key); };
-    const up = e => { e.preventDefault(); keys.delete(key); };
-    btn.addEventListener('pointerdown', down);
-    ['pointerup','pointercancel','pointerleave'].forEach(type => btn.addEventListener(type, up));
-  });
+    if (input.jump && player.onGround) {
+      player.vy = 8.2;
+      player.onGround = false;
+    }
+    player.y += player.vy * dt;
+    player.vy -= 22 * dt;
+    if (player.y <= 0) {
+      player.y = 0;
+      player.vy = 0;
+      player.onGround = true;
+    }
 
-  function animate() {
-    frame = requestAnimationFrame(animate);
-    if (!enabled || !renderer) return;
-
-    const dt = Math.min(clock.getDelta(), 0.04);
+    avatar.position.set(player.x, player.y, player.z);
+    avatar.rotation.y += Math.atan2(Math.sin(player.yaw - avatar.rotation.y), Math.cos(player.yaw - avatar.rotation.y)) * Math.min(1, dt * 12);
     const t = clock.elapsedTime;
-    const xdir = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
-    const zdir = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
-    const length = Math.hypot(xdir, zdir);
-    player.moving = length > 0;
-    if (length) {
-      player.x += (xdir / length) * speed * dt;
-      player.z += (zdir / length) * speed * dt;
-      player.x = Math.max(-13.2, Math.min(13.2, player.x));
-      player.z = Math.max(-11.5, Math.min(11.5, player.z));
-    }
+    const swing = moving ? Math.sin(t * 11) * 0.55 : Math.sin(t * 2) * 0.025;
+    rig.legs[0].rotation.x = swing;
+    rig.legs[1].rotation.x = -swing;
+    rig.arms[0].rotation.x = -swing * 0.7;
+    rig.arms[1].rotation.x = swing * 0.7;
+    rig.body.rotation.z = moving ? Math.sin(t * 11) * 0.035 : 0;
+    rig.body.position.y = 1.95 + (moving && player.onGround ? Math.abs(Math.sin(t * 11)) * 0.08 : 0);
+  }
 
-    avatar.position.set(player.x, 0, player.z);
-    if (length) avatar.rotation.y = Math.atan2(xdir, zdir);
-    const swing = player.moving ? Math.sin(t * 12) * 0.52 : Math.sin(t * 2) * 0.035;
-    avatar.userData.legs[0].rotation.x = swing;
-    avatar.userData.legs[1].rotation.x = -swing;
-    avatar.userData.arms[0].rotation.x = -swing * 0.75;
-    avatar.userData.arms[1].rotation.x = swing * 0.75;
-    avatar.position.y = player.moving ? Math.abs(Math.sin(t * 12)) * 0.08 : Math.sin(t * 2) * 0.035;
+  function updateCamera(dt) {
+    const distance = 10.8;
+    const horizontal = Math.cos(cameraPitch) * distance;
+    const offsetX = Math.sin(cameraYaw) * horizontal;
+    const offsetZ = Math.cos(cameraYaw) * horizontal;
+    const desired = new THREE.Vector3(player.x + offsetX, player.y + 4.2 + Math.sin(cameraPitch) * distance, player.z + offsetZ);
+    camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
+    camera.lookAt(player.x, player.y + 2.2, player.z);
+  }
 
-    if (multiplayerSocket && multiplayerSocket.readyState === WebSocket.OPEN && t - lastNetworkSend > 0.1) {
-      multiplayerSocket.send(JSON.stringify({ type: 'move', x: player.x, z: player.z, name: 'Capitão Maré' }));
-      lastNetworkSend = t;
-    }
-
-    // Ondas suaves, calculadas na malha para evitar shaders externos.
+  function updateWater(t) {
     const attr = sea.geometry.attributes.position;
     for (let i = 0; i < attr.count; i++) {
-      const bx = seaBase[i * 3], bz = seaBase[i * 3 + 2];
-      attr.array[i * 3 + 1] = Math.sin(bx * 0.11 + t * 1.15) * 0.18
-        + Math.cos(bz * 0.095 - t) * 0.13;
+      const x = seaBase[i * 3], z = seaBase[i * 3 + 2];
+      attr.array[i * 3 + 1] = Math.sin(x * 0.055 + t * 0.85) * 0.16 + Math.cos(z * 0.06 - t * 0.7) * 0.12;
     }
     attr.needsUpdate = true;
     sea.geometry.computeVertexNormals();
+  }
 
-    pickups.forEach((p, i) => {
-      p.group.position.y = p.baseY + Math.sin(t * 2.2 + p.phase) * 0.28;
-      p.group.rotation.y += dt * (i % 2 ? -1.1 : 1.1);
+  function updatePickups(t, dt) {
+    pickups.forEach(p => {
+      if (!p.active) return;
+      p.group.position.y = terrainHeight(p.x, p.z) + 1.35 + Math.sin(t * 2.1 + p.phase) * 0.25;
+      p.group.rotation.y += dt * 0.9;
     });
-    clouds.forEach(c => {
-      c.group.position.x = c.x + Math.sin(t * c.drift * 0.25) * 2;
-    });
+  }
 
-    const target = new THREE.Vector3(player.x, 2.2, player.z);
-    const desired = new THREE.Vector3(player.x, 12.5, player.z + 19);
-    camera.position.lerp(desired, 1 - Math.pow(0.001, dt));
-    camera.lookAt(target);
+  function interact() {
+    const now = performance.now();
+    if (now - lastInteract < 350) return;
+    lastInteract = now;
+    let nearest = null, best = 4.2;
+    pickups.forEach(p => {
+      if (!p.active) return;
+      const d = Math.hypot(player.x - p.x, player.z - p.z);
+      if (d < best) { best = d; nearest = p; }
+    });
+    if (!nearest) {
+      notify3d('Chegue perto de um brilho para coletar.');
+      return;
+    }
+    nearest.active = false;
+    scene.remove(nearest.group);
+    notify3d(nearest.kind === 'fruit' ? 'Fruta descoberta!' : 'Moeda coletada!');
+  }
+
+  function updateRemotePlayers(dt) {
+    for (const entry of remotes.values()) {
+      entry.group.position.x += (entry.targetX - entry.group.position.x) * Math.min(1, dt * 12);
+      entry.group.position.z += (entry.targetZ - entry.group.position.z) * Math.min(1, dt * 12);
+    }
+  }
+
+  function sendPosition(t) {
+    if (!multiplayerSocket || multiplayerSocket.readyState !== WebSocket.OPEN || t - lastSend < 0.1) return;
+    multiplayerSocket.send(JSON.stringify({ type: 'move', x: player.x, z: player.z, name: 'Capitão Maré' }));
+    lastSend = t;
+  }
+
+  function animate() {
+    if (!enabled) return;
+    raf = requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.04);
+    const t = clock.elapsedTime;
+    movePlayer(dt);
+    updateCamera(dt);
+    updateWater(t);
+    updatePickups(t, dt);
+    updateRemotePlayers(dt);
+    clouds.forEach(c => { c.group.position.x = c.x + Math.sin(t * 0.08 + c.phase) * 3; });
+    sendPosition(t);
     renderer.render(scene, camera);
   }
 
-  button.addEventListener('click', () => {
-    enabled = !enabled;
-    if (enabled && !started && !init()) {
-      enabled = false;
-      return;
+  const onKeyDown = e => {
+    const key = e.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) e.preventDefault();
+    keys.add(key);
+    if (key === ' ' || key === 'space') input.jump = true;
+    if (key === 'e') interact();
+  };
+  const onKeyUp = e => {
+    const key = e.key.toLowerCase();
+    keys.delete(key);
+    if (key === ' ' || key === 'space') input.jump = false;
+  };
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('pointermove', onLookMove);
+  window.addEventListener('pointerup', onLookEnd);
+  window.addEventListener('pointercancel', onLookEnd);
+
+  function activate() {
+    if (!THREE) {
+      const toast = document.getElementById('toast');
+      if (toast) { toast.textContent = 'Three.js não carregou. Confira a internet e tente novamente.'; toast.classList.add('show'); }
+      return false;
     }
-    host.style.display = enabled ? 'block' : 'none';
-    map2d.style.display = enabled ? 'none' : 'block';
-    button.textContent = enabled ? '🗺️ Modo 2D' : '🌴 Modo 3D';
-    button.setAttribute('aria-pressed', String(enabled));
-    if (enabled) {
-      resize();
-      if (!frame) animate();
-      notify('Modo 3D ativado. Use WASD, as setas ou os controles de toque.');
-    } else {
-      keys.clear();
-      notify('Modo 2D ativado.');
+    if (!started) {
+      try { createScene(); started = true; }
+      catch (err) {
+        console.error('[Meme Ocean 3D]', err);
+        const toast = document.getElementById('toast');
+        if (toast) { toast.textContent = 'Não foi possível iniciar o 3D neste aparelho.'; toast.classList.add('show'); }
+        return false;
+      }
     }
+    enabled = true;
+    host.classList.add('mo3d-full');
+    host.style.display = 'block';
+    map2d.style.display = 'none';
+    document.body.style.overflow = 'hidden';
+    modeButton.textContent = '🌊 Modo 2D';
+    modeButton.setAttribute('aria-pressed', 'true');
+    resize();
+    if (renderer.domElement.setPointerCapture) renderer.domElement.addEventListener('pointerdown', onLookStart);
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        const request = document.documentElement.requestFullscreen();
+        if (request && request.catch) request.catch(() => {});
+      }
+    } catch (_) {}
+    clock.getDelta();
+    animate();
+    notify3d('Use o direcional para andar e arraste a tela para olhar ao redor.');
+    return true;
+  }
+
+  function deactivate() {
+    enabled = false;
+    cancelAnimationFrame(raf);
+    keys.clear();
+    input.x = 0; input.z = 0; input.jump = false;
+    joystickPointer = null; lookPointer = null;
+    host.classList.remove('mo3d-full');
+    host.style.display = 'none';
+    map2d.style.display = 'block';
+    document.body.style.overflow = '';
+    modeButton.textContent = '🌴 Modo 3D';
+    modeButton.setAttribute('aria-pressed', 'false');
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  modeButton.addEventListener('click', () => {
+    if (enabled) deactivate();
+    else activate();
   });
+  host.style.display = 'none';
 })();
