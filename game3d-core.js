@@ -11,7 +11,7 @@
     version: VERSION,
     identity: { id: '', displayName: 'Capitão Maré', createdAt: 0, updatedAt: 0 },
     progression: { level: 1, xp: 25, coins: 250, gems: 3, reputation: 0 },
-    inventory: { fruits: ['gomu'], materials: [], equipment: [], titles: [], selectedFruit: 'gomu' },
+    inventory: { fruits: [], materials: [], equipment: [], titles: [], selectedFruit: '' },
     statistics: { enemiesDefeated: 0, bossesDefeated: 0, fruitCollected: 0, coinsCollected: 0, islandsVisited: 1, playSeconds: 0, deaths: 0 },
     quests: { active: [], completed: [], dailyStamp: '' },
     achievements: [],
@@ -85,12 +85,11 @@
     profile.progression.reputation = number(prog.reputation, -999999, 999999, 0);
 
     const inv = p.inventory || {};
-    profile.inventory.fruits = Array.isArray(inv.fruits) ? [...new Set(inv.fruits.filter(x => typeof x === 'string').slice(0, MAX_INVENTORY))] : ['gomu'];
-    if (!profile.inventory.fruits.includes('gomu')) profile.inventory.fruits.unshift('gomu');
+    profile.inventory.fruits = Array.isArray(inv.fruits) ? [...new Set(inv.fruits.filter(x => typeof x === 'string').slice(0, MAX_INVENTORY))] : [];
     profile.inventory.materials = Array.isArray(inv.materials) ? inv.materials.filter(x => x && MATERIALS[x.id]).slice(0, MAX_INVENTORY).map(x => ({ id: x.id, amount: number(x.amount, 0, 999, 0) })) : [];
     profile.inventory.equipment = Array.isArray(inv.equipment) ? [...new Set(inv.equipment.filter(x => typeof x === 'string').slice(0, MAX_INVENTORY))] : [];
     profile.inventory.titles = Array.isArray(inv.titles) ? [...new Set(inv.titles.filter(x => typeof x === 'string').slice(0, MAX_INVENTORY))] : [];
-    profile.inventory.selectedFruit = profile.inventory.fruits.includes(inv.selectedFruit) ? inv.selectedFruit : 'gomu';
+    profile.inventory.selectedFruit = profile.inventory.fruits.includes(inv.selectedFruit) ? inv.selectedFruit : (profile.inventory.fruits[0] || '');
 
     const stats = p.statistics || {};
     Object.keys(profile.statistics).forEach(key => {
@@ -121,6 +120,7 @@
       this.profile = this.load();
       this.lastTick = Date.now();
       this.ensureStarterQuest();
+      if (!this.profile.quests.completed.includes('beach_patrol')) { this.profile.inventory.fruits = []; this.profile.inventory.selectedFruit = ''; }
       this.emit('ready', this.snapshot());
     }
 
