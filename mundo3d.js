@@ -493,7 +493,7 @@
       if (enemy.hp <= 0) {
         enemy.alive = false;
         scene.remove(enemy.group);
-        notify3d('Inimigo derrotado! +25 XP e +15 moedas');
+        notify3d('Inimigo derrotado!');
       }
     });
     if (!hits) notify3d('Nenhum inimigo ao alcance.');
@@ -501,6 +501,7 @@
   }
 
   function swordAttack() {
+    if (!enabled || !rig) return;
     const now = performance.now();
     if (now < attackCooldown) return;
     attackCooldown = now + 520;
@@ -519,6 +520,7 @@
   }
 
   function fruitPower() {
+    if (!enabled || !rig) return;
     const now = performance.now();
     if (now < powerCooldown) { notify3d('Poder recarregando...'); return; }
     powerCooldown = now + 2600;
