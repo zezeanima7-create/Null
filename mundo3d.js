@@ -219,12 +219,20 @@
       rock.position.set(x, terrainHeight(x, z) + 0.25, z);
       rock.scale.set(1.4, 0.8, 1.1);
       rock.rotation.set(seeded(i + 2), seeded(i + 3), seeded(i + 4));
+      addSolid(x, z, 1.35);
       rock.castShadow = true;
       scene.add(rock);
     }
   }
 
+  const solidObjects = [];
+  function addSolid(x, z, radius) { solidObjects.push({ x, z, radius }); }
+  function collidesWithWorld(x, z) {
+    for (const item of solidObjects) if (Math.hypot(x - item.x, z - item.z) < item.radius + 0.72) return true;
+    return false;
+  }
   function makePalm(x, z, scale) {
+    addSolid(x, z, 1.05 * (scale || 1));
     const y = terrainHeight(x, z);
     const group = new THREE.Group();
     group.position.set(x, y, z);
@@ -243,6 +251,7 @@
   }
 
   function makeTree(x, z, scale, tone) {
+    addSolid(x, z, 0.9 * (scale || 1));
     const y = terrainHeight(x, z);
     const group = new THREE.Group();
     group.position.set(x, y, z);
@@ -254,6 +263,7 @@
   }
 
   function makeHouse(x, z, variant) {
+    addSolid(x, z, 4.7);
     const y = terrainHeight(x, z);
     const group = new THREE.Group();
     group.position.set(x, y, z);
@@ -405,11 +415,10 @@
     const torso = addBox(body, 1.35, 1.7, 0.82, shirt, 0, 0, 0);
     const neck = addBox(body, 0.38, 0.38, 0.38, skin, 0, 1.0, 0);
     const head = addBox(body, 1.06, 1.02, 0.94, skin, 0, 1.72, 0);
-    addBox(body, 1.13, 0.22, 1.02, dark, 0, 2.23, 0);
-    addBox(body, 0.16, 0.15, 0.08, 0x1c2430, -0.23, 1.76, 0.5);
-    addBox(body, 0.16, 0.15, 0.08, 0x1c2430, 0.23, 1.76, 0.5);
-    addBox(body, 0.2, 0.06, 0.08, 0x6d3d35, 0, 1.47, 0.5);
-    addBox(body, 0.52, 0.08, 0.16, 0xf3ead7, 0, 1.34, 0.51);
+    if (!isLocal) addBox(body, 1.13, 0.22, 1.02, dark, 0, 2.23, 0);
+    addBox(body, 0.16, 0.15, 0.08, 0x252525, -0.23, 1.76, 0.5);
+    addBox(body, 0.16, 0.15, 0.08, 0x252525, 0.23, 1.76, 0.5);
+    addBox(body, 0.34, 0.07, 0.08, 0x252525, 0, 1.47, 0.51);
 
     const arms = [], legs = [];
     for (const side of [-1, 1]) {
@@ -428,8 +437,10 @@
       legs.push(leg);
     }
     // Pequeno lenço e faixa no cabelo para destacar o avatar sem usar assets externos.
-    const band = addBox(body, 1.18, 0.16, 1.0, isLocal ? 0x21c6cf : 0xe2a84d, 0, 2.17, 0);
-    const knot = addBox(body, 0.28, 0.35, 0.22, isLocal ? 0x21c6cf : 0xe2a84d, -0.57, 1.95, -0.08);
+    if (!isLocal) {
+      addBox(body, 1.18, 0.16, 1.0, 0xe2a84d, 0, 2.17, 0);
+      addBox(body, 0.28, 0.35, 0.22, 0xe2a84d, -0.57, 1.95, -0.08);
+    }
     root.userData.body = body;
     root.userData.arms = arms;
     root.userData.legs = legs;
@@ -455,13 +466,13 @@
   }
 
   function makeLocalAvatar() {
-    avatar = makeCharacter(0x168ea5, 0x263d5a, 0xf2bd91, true);
+    avatar = makeCharacter(0x2479d8, 0x27a447, 0xffd83d, true);
     avatar.position.set(player.x, 0, player.z);
     scene.add(avatar);
     rig = avatar.userData;
   }
   function makeRemoteAvatar(data) {
-    const group = makeCharacter(0xe29b45, 0x394760, 0xe8b88f, false);
+    const group = makeCharacter(0x2479d8, 0x27a447, 0xffd83d, false);
     group.position.set(data.x, 0, data.z);
     group.add(makeNameTag(data.name));
     scene.add(group);
@@ -502,7 +513,7 @@
     effects.push({ object: sprite, life: 0.8, maxLife: 0.8, vy: 1.7 });
   }
 
-  function damageEnemies(range, damage, knockback) {
+  function damageEnemies(range, damage, knockback, frontOnly) {
     let hits = 0;
     enemies.forEach(enemy => {
       if (!enemy.alive) return;
@@ -510,6 +521,7 @@
       const dz = enemy.group.position.z - player.z;
       const distance = Math.hypot(dx, dz);
       if (distance > range) return;
+      if (frontOnly && (dx * Math.sin(player.yaw) + dz * Math.cos(player.yaw)) < 0.15) return;
       enemy.hp = Math.max(0, enemy.hp - damage);
       enemy.hit = 0.28;
       enemy.group.position.x += (dx / (distance || 1)) * knockback;
@@ -538,6 +550,23 @@
     });
     if (!hits) notify3d('Nenhum inimigo ao alcance.');
     return hits;
+  }
+
+  function punchAttack() {
+    if (!enabled || !rig) return;
+    const now = performance.now();
+    if (now < attackCooldown) return;
+    attackCooldown = now + 430;
+    attackSwing = 0.24;
+    const arm = rig.arms[1];
+    arm.rotation.x = -2.15;
+    arm.rotation.z = -0.18;
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.5, 0.52), mat(0xffd83d));
+    fist.position.set(player.x + Math.sin(player.yaw) * 1.05, player.y + 2.35, player.z + Math.cos(player.yaw) * 1.05);
+    fist.rotation.y = player.yaw;
+    scene.add(fist);
+    effects.push({ object: fist, life: 0.16, maxLife: 0.16, swing: true });
+    damageEnemies(3.6, 12, 0.55, true);
   }
 
   function swordAttack() {
@@ -807,17 +836,14 @@
       '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div></div>' +
       '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
-      '<div class="mo3d-actions"><button class="mo3d-action" data-act="fruit">FRUTA: RUBBER</button><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="attack">SOCO</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
     ui.querySelector('[data-act="jump"]').addEventListener('pointerdown', e => { e.preventDefault(); input.jump = true; });
     ui.querySelector('[data-act="jump"]').addEventListener('pointerup', () => { input.jump = false; });
     ui.querySelector('[data-act="jump"]').addEventListener('pointercancel', () => { input.jump = false; });
     ui.querySelector('[data-act="interact"]').addEventListener('click', interact);
-    ui.querySelector('[data-act="attack"]').addEventListener('pointerdown', e => { e.preventDefault(); swordAttack(); });
-    ui.querySelector('[data-act="power"]').addEventListener('pointerdown', e => { e.preventDefault(); fruitPower(); });
-    uiFruit = ui.querySelector('[data-act="fruit"]');
-    uiFruit.addEventListener('click', cycleFruit);
+    ui.querySelector('[data-act="attack"]').addEventListener('pointerdown', e => { e.preventDefault(); punchAttack(); });
     ui.querySelector('[data-act="camera"]').addEventListener('click', () => { cameraYaw = 0; cameraPitch = 0.24; notify3d('Câmera centralizada.'); });
     joystick = ui.querySelector('.mo3d-controls');
     joystickKnob = ui.querySelector('.mo3d-knob');
@@ -987,7 +1013,7 @@
       const currentGround = terrainHeight(player.x, player.z);
       // Colisão por heightfield: o mesmo relevo que desenha a ilha sustenta o personagem.
       // A borda e os degraus íngremes bloqueiam o movimento em vez de deixar atravessar o cenário.
-      if (nextField < 1.055 && nextGround > -1.2 && nextGround - currentGround < 1.05) {
+      if (nextField < 1.055 && nextGround > -1.2 && nextGround - currentGround < 1.05 && !collidesWithWorld(nextX, nextZ)) {
         player.x = nextX;
         player.z = nextZ;
       }
@@ -1115,9 +1141,7 @@
     keys.add(key);
     if (key === ' ' || key === 'space') input.jump = true;
     if (key === 'e') interact();
-    if (key === 'j' || key === 'f') swordAttack();
-    if (key === 'q') fruitPower();
-    if (key === 'r') cycleFruit();
+    if (key === 'j' || key === 'f') punchAttack();
   };
   const onKeyUp = e => {
     const key = e.key.toLowerCase();
