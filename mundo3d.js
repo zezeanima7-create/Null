@@ -667,7 +667,7 @@
       '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div><button class="mo3d-exit" type="button">SAIR DO 3D ✕</button></div>' +
       '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
-      '<div class="mo3d-actions"><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action" data-act="fruit">FRUTA: MARÉ</button><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
     ui.querySelector('.mo3d-exit').addEventListener('click', () => modeButton.click());
@@ -677,6 +677,8 @@
     ui.querySelector('[data-act="interact"]').addEventListener('click', interact);
     ui.querySelector('[data-act="attack"]').addEventListener('pointerdown', e => { e.preventDefault(); swordAttack(); });
     ui.querySelector('[data-act="power"]').addEventListener('pointerdown', e => { e.preventDefault(); fruitPower(); });
+    uiFruit = ui.querySelector('[data-act="fruit"]');
+    uiFruit.addEventListener('click', cycleFruit);
     ui.querySelector('[data-act="camera"]').addEventListener('click', () => { cameraYaw = 0; cameraPitch = 0.24; notify3d('Câmera centralizada.'); });
     joystick = ui.querySelector('.mo3d-controls');
     joystickKnob = ui.querySelector('.mo3d-knob');
