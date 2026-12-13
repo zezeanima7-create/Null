@@ -11,6 +11,10 @@
   const keys = new Set();
   const moveButtons = new Map();
   const pickups = [];
+  const remotePlayers = new Map();
+  let multiplayerSocket = null;
+  let multiplayerId = null;
+  let lastNetworkSend = 0;
   const clouds = [];
   const speed = 10;
   const player = { x: 0, z: 8, moving: false };
@@ -162,6 +166,45 @@
     }
   }
 
+
+  function makeRemoteAvatar(data) {
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.25,1.55,.75), material(0xf0a34a));
+    body.position.y=1.95; group.add(body);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(1,1,.9), material(0xf2bd91));
+    head.position.y=3.25; group.add(head);
+    group.position.set(data.x,0,data.z);
+    scene.add(group);
+    return group;
+  }
+
+  function connectMultiplayer() {
+    if (multiplayerSocket && multiplayerSocket.readyState <= 1) return;
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    multiplayerSocket = new WebSocket(scheme + '//' + location.host + '/multiplayer');
+    multiplayerSocket.addEventListener('open', () => notify('Conectado ao multiplayer.'));
+    multiplayerSocket.addEventListener('message', event => {
+      let data; try { data=JSON.parse(event.data); } catch (_) { return; }
+      if (data.type === 'welcome') multiplayerId=data.id;
+      if (data.type === 'players' && Array.isArray(data.players)) {
+        const active = new Set();
+        data.players.forEach(p => {
+          if (p.id === multiplayerId) return;
+          active.add(p.id);
+          let entry=remotePlayers.get(p.id);
+          if (!entry) { entry={group:makeRemoteAvatar(p),name:p.name}; remotePlayers.set(p.id,entry); }
+          entry.group.position.set(p.x,0,p.z);
+          entry.name=p.name;
+        });
+        for (const [id,entry] of remotePlayers) if (!active.has(id)) {
+          scene.remove(entry.group); remotePlayers.delete(id);
+        }
+      }
+    });
+    multiplayerSocket.addEventListener('close', () => notify('Multiplayer desconectado.'));
+    multiplayerSocket.addEventListener('error', () => notify('Não foi possível conectar ao multiplayer.'));
+  }
+
   function makeAvatar() {
     avatar = new THREE.Group();
     const skin = material(0xf2bd91);
@@ -205,6 +248,10 @@
     avatar.userData.legs = legs;
     avatar.userData.arms = arms;
     avatar.position.set(player.x, 0, player.z);
+    if (multiplayerSocket && multiplayerSocket.readyState === WebSocket.OPEN && t - lastNetworkSend > 0.1) {
+      multiplayerSocket.send(JSON.stringify({type:'move',x:player.x,z:player.z,name:'Capitão Maré'}));
+      lastNetworkSend=t;
+    }
     scene.add(avatar);
   }
 
@@ -281,6 +328,7 @@
     makeSea();
     makeIsland();
     makeAvatar();
+    connectMultiplayer();
 
     makePickup(5.5, 2.5, 0xffd34e, 'coin');
     makePickup(-7.5, 4.0, 0x69e9ff, 'coin');
