@@ -18,6 +18,18 @@
   const effects = [];
   const clouds = [];
   let attackCooldown = 0, powerCooldown = 0, attackSwing = 0;
+  let selectedFruit = 'mare';
+  let fruitInventory = ['mare'];
+  let playerXP = 0, playerCoins = 0, playerLevel = 1, questKills = 0;
+  const fruitCatalog = {
+    mare: { name: 'Maré', color: 0x39d9f2, damage: 38, range: 9, cooldown: 2600, description: 'Pulso de água.' },
+    brasa: { name: 'Brasa', color: 0xff783c, damage: 48, range: 8, cooldown: 3200, description: 'Explosão flamejante.' },
+    folha: { name: 'Folha', color: 0x65df78, damage: 28, range: 11, cooldown: 2100, description: 'Rajada verde.' },
+    raio: { name: 'Raio', color: 0xffe45c, damage: 56, range: 7, cooldown: 3900, description: 'Descarga elétrica.' },
+    sombra: { name: 'Sombra', color: 0x9a75ed, damage: 42, range: 10, cooldown: 3000, description: 'Onda sombria.' },
+    cristal: { name: 'Cristal', color: 0x8de8ff, damage: 34, range: 8, cooldown: 2400, description: 'Estilhaços cristalinos.' }
+  };
+
   let scene, camera, renderer, clock;
   let avatar, rig, sea, seaBase;
   let enabled = false, started = false, raf = 0;
@@ -493,7 +505,10 @@
       if (enemy.hp <= 0) {
         enemy.alive = false;
         scene.remove(enemy.group);
-        notify3d('Inimigo derrotado!');
+        playerXP += 25; playerCoins += 15; questKills += 1;
+        notify3d('Derrotado! +25 XP · +15 moedas · ' + questKills + '/3 piratas');
+        if (questKills >= 3) { playerCoins += 100; playerXP += 75; questKills = 0; notify3d('MISSÃO CONCLUÍDA! +100 moedas · +75 XP'); }
+        if (playerXP >= playerLevel * 100) { playerXP -= playerLevel * 100; playerLevel++; notify3d('SUBIU PARA O NÍVEL ' + playerLevel + '!'); }
       }
     });
     if (!hits) notify3d('Nenhum inimigo ao alcance.');
@@ -521,27 +536,39 @@
 
   function fruitPower() {
     if (!enabled || !rig) return;
+    const fruit = fruitCatalog[selectedFruit] || fruitCatalog.mare;
     const now = performance.now();
     if (now < powerCooldown) { notify3d('Poder recarregando...'); return; }
-    powerCooldown = now + 2600;
-    const orb = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 18, 14),
-      new THREE.MeshBasicMaterial({ color: 0x36d8f4, transparent: true, opacity: 0.72, wireframe: true })
-    );
-    orb.position.set(player.x, player.y + 2.2, player.z);
-    scene.add(orb);
-    effects.push({ object: orb, life: 0.65, maxLife: 0.65, expand: true });
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1, 0.12, 8, 32),
-      new THREE.MeshBasicMaterial({ color: 0x8ff7ff, transparent: true, opacity: 0.9 })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(player.x, terrainHeight(player.x, player.z) + 0.25, player.z);
-    scene.add(ring);
-    effects.push({ object: ring, life: 0.65, maxLife: 0.65, expand: true });
-    const hits = damageEnemies(9, 38, 2.8);
-    if (hits) notify3d('Poder da Maré! Acertou ' + hits + ' inimigo(s).');
-    else notify3d('Poder da Maré ativado!');
+    powerCooldown = now + fruit.cooldown;
+    const color = fruit.color;
+    const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 1), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82, wireframe: true }));
+    orb.position.set(player.x, player.y + 2.2, player.z); scene.add(orb);
+    effects.push({ object: orb, life: 0.72, maxLife: 0.72, expand: true, spin: 4 });
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8 + i * 0.55, 0.075, 8, 36), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.86 }));
+      ring.rotation.x = Math.PI / 2; ring.position.set(player.x, terrainHeight(player.x, player.z) + 0.25 + i * 0.08, player.z); scene.add(ring);
+      effects.push({ object: ring, life: 0.82 + i * 0.08, maxLife: 0.82 + i * 0.08, expand: true, spin: i % 2 ? -2 : 2 });
+    }
+    for (let i = 0; i < 18; i++) {
+      const angle = i * Math.PI * 2 / 18;
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.18 + (i % 3) * 0.06, 0), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 }));
+      shard.position.set(player.x, player.y + 1.3 + Math.sin(angle * 2) * 0.4, player.z); scene.add(shard);
+      effects.push({ object: shard, life: 0.65, maxLife: 0.65, vx: Math.cos(angle) * 8, vz: Math.sin(angle) * 8, vy: 1.4 + (i % 4) * 0.25 });
+    }
+    const hits = damageEnemies(fruit.range, fruit.damage, 2.8);
+    notify3d(fruit.name + ': ' + fruit.description + (hits ? ' Acertou ' + hits + ' inimigo(s).' : ''));
+  }
+
+  function cycleFruit() {
+    const owned = fruitInventory.filter(name => fruitCatalog[name]); if (!owned.length) return;
+    const index = owned.indexOf(selectedFruit); selectedFruit = owned[(index + 1) % owned.length];
+    notify3d('Fruta equipada: ' + fruitCatalog[selectedFruit].name);
+    if (uiFruit) uiFruit.textContent = 'FRUTA: ' + fruitCatalog[selectedFruit].name.toUpperCase();
+  }
+
+  function unlockFruit(name) {
+    if (!fruitCatalog[name] || fruitInventory.includes(name)) return false;
+    fruitInventory.push(name); notify3d('Nova fruta desbloqueada: ' + fruitCatalog[name].name + '! Toque FRUTA para equipar.'); return true;
   }
 
   function updateCombat(dt, t) {
@@ -574,6 +601,9 @@
         if (fx.object.material) fx.object.material.opacity = Math.max(0, 1 - progress);
       }
       if (fx.vy) fx.object.position.y += fx.vy * dt;
+      if (fx.vx) fx.object.position.x += fx.vx * dt;
+      if (fx.vz) fx.object.position.z += fx.vz * dt;
+      if (fx.spin) fx.object.rotation.y += fx.spin * dt;
       if (fx.swing) fx.object.rotation.x += dt * 7;
       if (fx.life <= 0) {
         scene.remove(fx.object);
@@ -628,7 +658,7 @@
     messageTimer = setTimeout(() => uiMessage.classList.remove('show'), 1800);
   }
 
-  let ui, uiMessage, joystick, joystickKnob, rotateHint;
+  let ui, uiMessage, joystick, joystickKnob, rotateHint, uiFruit;
   function makeUI() {
     if (ui) return;
     ui = document.createElement('div');
@@ -886,7 +916,7 @@
     }
     nearest.active = false;
     scene.remove(nearest.group);
-    notify3d(nearest.kind === 'fruit' ? 'Fruta descoberta!' : 'Moeda coletada!');
+    if (nearest.kind === 'fruit') { const choices = Object.keys(fruitCatalog).filter(name => !fruitInventory.includes(name)); if (choices.length) unlockFruit(choices[Math.floor(Math.random() * choices.length)]); else { playerCoins += 40; notify3d('Fruta repetida: +40 moedas!'); } } else { playerCoins += 10; notify3d('Moeda coletada! +10 moedas.'); }
   }
 
   function updateRemotePlayers(dt) {
@@ -926,6 +956,7 @@
     if (key === 'e') interact();
     if (key === 'j' || key === 'f') swordAttack();
     if (key === 'q') fruitPower();
+    if (key === 'r') cycleFruit();
   };
   const onKeyUp = e => {
     const key = e.key.toLowerCase();
