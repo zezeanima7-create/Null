@@ -88,4 +88,4 @@ $('#soundBtn').addEventListener('click',()=>{state.sound=!state.sound;$('#soundB
 async function syncServer(){try{const id=localStorage.getItem('memeOceanPlayerId')||('capitao-'+Math.random().toString(36).slice(2,10));localStorage.setItem('memeOceanPlayerId',id);const r=await fetch('/api/profile/'+encodeURIComponent(id));if(!r.ok)return;const data=await r.json();if(data.profile&&data.profile.updatedAt){state.coins=Math.max(state.coins,data.profile.coins||0);update()}}catch(e){}}
 load();$('#soundBtn').textContent=state.sound?'🔊':'🔇';update();renderCatalog();syncServer();requestAnimationFrame(loop);
 })();
-</script><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script src="mundo3d.js"></script></body></html>
+</script><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script src="game3d-core.js"></script><script src="mundo3d.js"></script></body></html>
