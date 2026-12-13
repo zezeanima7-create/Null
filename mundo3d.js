@@ -155,7 +155,7 @@
     for (let i = 0; i < 22; i++) {
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(1 + seeded(i) * 2.4, 16),
-        new THREE.MeshBasicMaterial({ color: i % 2 ? 0x78d4e8 : 0xb0ebee, transparent: true, opacity: 0.12, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: i % 2 ? 0x78d4e8 : 0xb0ebee, transparent: true, opacity: 0.045, depthWrite: false })
       );
       patch.rotation.x = -Math.PI / 2;
       patch.position.set((seeded(i + 30) - 0.5) * 260, -1.38, (seeded(i + 60) - 0.5) * 280);
@@ -761,11 +761,10 @@
     const color = kind === 'fruit' ? 0xf06c93 : 0xffd14e;
     const orb = new THREE.Mesh(
       kind === 'fruit' ? new THREE.DodecahedronGeometry(0.62, 0) : new THREE.TorusGeometry(0.48, 0.15, 9, 20),
-      new THREE.MeshLambertMaterial({ color: color, emissive: color, emissiveIntensity: 0.18 })
+      new THREE.MeshLambertMaterial({ color: color, emissive: 0x000000, emissiveIntensity: 0 })
     );
     group.add(orb);
-    const light = new THREE.PointLight(color, 0.5, 5);
-    group.add(light);
+    // Sem luz pontual em cada pickup: remove halos fortes no cenário.
     scene.add(group);
     pickups.push({ group: group, x: x, z: z, kind: kind, phase: x * 0.23 + z * 0.17, active: true });
   }
@@ -909,14 +908,14 @@
     camera.position.set(0, 8, 12);
 
     renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputEncoding = THREE.sRGBEncoding;
     host.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xe8f7ff, 0x6c7655, 1.05));
-    const sun = new THREE.DirectionalLight(0xffefd0, 1.45);
+    scene.add(new THREE.HemisphereLight(0xe8f7ff, 0x6c7655, 0.72));
+    const sun = new THREE.DirectionalLight(0xffefd0, 0.92);
     sun.position.set(-55, 90, 42);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
@@ -983,25 +982,33 @@
       const dz = -axis.x * sin + axis.z * cos;
       const nextX = clamp(player.x + dx * speed * dt, WORLD.minX, WORLD.maxX);
       const nextZ = clamp(player.z + dz * speed * dt, WORLD.minZ, WORLD.maxZ);
-      if (islandField(nextX, nextZ) < 1.02) {
+      const nextField = islandField(nextX, nextZ);
+      const nextGround = terrainHeight(nextX, nextZ);
+      const currentGround = terrainHeight(player.x, player.z);
+      // Colisão por heightfield: o mesmo relevo que desenha a ilha sustenta o personagem.
+      // A borda e os degraus íngremes bloqueiam o movimento em vez de deixar atravessar o cenário.
+      if (nextField < 1.055 && nextGround > -1.2 && nextGround - currentGround < 1.05) {
         player.x = nextX;
         player.z = nextZ;
       }
       player.yaw = Math.atan2(dx, dz);
     }
-
+    const floorY = terrainHeight(player.x, player.z);
     if (input.jump && player.onGround) {
       player.vy = 8.2;
       player.onGround = false;
     }
-    player.y += player.vy * dt;
-    player.vy -= 22 * dt;
-    if (player.y <= 0) {
-      player.y = 0;
+    if (!player.onGround || player.vy > 0) {
+      player.y += player.vy * dt;
+      player.vy -= 22 * dt;
+    }
+    if (player.y <= floorY) {
+      player.y = floorY;
       player.vy = 0;
       player.onGround = true;
+    } else {
+      player.onGround = false;
     }
-
     avatar.position.set(player.x, player.y, player.z);
     avatar.rotation.y += Math.atan2(Math.sin(player.yaw - avatar.rotation.y), Math.cos(player.yaw - avatar.rotation.y)) * Math.min(1, dt * 12);
     const t = clock.elapsedTime;
@@ -1013,7 +1020,6 @@
     rig.body.rotation.z = moving ? Math.sin(t * 11) * 0.035 : 0;
     rig.body.position.y = 1.95 + (moving && player.onGround ? Math.abs(Math.sin(t * 11)) * 0.08 : 0);
   }
-
   function updateCamera(dt) {
     const distance = 10.8;
     const horizontal = Math.cos(cameraPitch) * distance;
