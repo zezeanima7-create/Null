@@ -529,14 +529,10 @@
         }
         notify3d('Derrotado! +25 XP · +15 moedas · ' + questKills + '/3 piratas');
         if (questKills >= 3) {
-          if (window.MemeOceanCore) {
-            window.MemeOceanCore.addCoins(100, false);
-            window.MemeOceanCore.addXP(75, false);
-            window.MemeOceanCore.save();
-            syncCoreProgress();
-          } else { playerCoins += 100; playerXP += 75; }
+          if (window.MemeOceanCore) syncCoreProgress();
+          else { playerCoins += 100; playerXP += 75; }
           questKills = 0;
-          notify3d('MISSÃO CONCLUÍDA! +100 moedas · +75 XP');
+          notify3d('MISSÃO CONCLUÍDA! Recompensa adicionada ao perfil.');
         }
       }
     });
