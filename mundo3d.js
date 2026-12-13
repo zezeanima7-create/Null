@@ -7,7 +7,7 @@
   if (!host || !modeButton || !map2d || window.MemeOcean3D) return;
   window.MemeOcean3D = true;
 
-  const THREE = window.THREE;
+  let THREE = window.THREE;
   const WORLD = { minX: -112, maxX: 112, minZ: -112, maxZ: 138 };
   const player = { x: 0, z: 18, yaw: Math.PI, moving: false, y: 0, vy: 0, onGround: true };
   const input = { x: 0, z: 0, jump: false };
@@ -74,7 +74,7 @@
     '.mo3d-message.show{opacity:1}',
     '.mo3d-hint{position:absolute;left:50%;top:calc(68px + env(safe-area-inset-top));transform:translateX(-50%);font-size:11px;background:#10233370;border-radius:8px;padding:6px 10px;white-space:nowrap}',
     '.mo3d-rotate{display:none;position:absolute;inset:0;background:#071a2ceF;z-index:8;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:20px;font-weight:800}',
-    '@media (orientation:portrait) and (pointer:coarse){.mo3d-rotate{display:flex}}',
+    '@media (orientation:portrait) and (pointer:coarse){.mo3d-rotate{display:none}}',
     '@media (pointer:fine){.mo3d-controls{opacity:.32;width:100px;height:100px}.mo3d-knob{width:42px;height:42px;left:27px;top:27px}.mo3d-actions{opacity:.85}}'
   ].join('\n');
   document.head.appendChild(style);
@@ -1181,19 +1181,49 @@
   host.style.display = 'block';
   map2d.style.display = 'none';
   // Inicialização resiliente: o script pode ser carregado depois do evento load.
-  function boot3D() {
+  let threeLoadStarted = false;
+  function loadThreeFallback() {
+    if (window.THREE) { THREE = window.THREE; return Promise.resolve(true); }
+    if (threeLoadStarted) return new Promise(resolve => {
+      const check = () => window.THREE ? (THREE = window.THREE, resolve(true)) : window.setTimeout(check, 250);
+      check();
+    });
+    threeLoadStarted = true;
+    const sources = [
+      'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
+      'https://unpkg.com/three@0.128.0/build/three.min.js'
+    ];
+    return new Promise(resolve => {
+      let index = 0;
+      const next = () => {
+        if (window.THREE) { THREE = window.THREE; resolve(true); return; }
+        if (index >= sources.length) { resolve(false); return; }
+        const script = document.createElement('script');
+        script.src = sources[index++];
+        script.onload = () => { THREE = window.THREE; resolve(!!THREE); };
+        script.onerror = next;
+        document.head.appendChild(script);
+      };
+      next();
+    });
+  }
+  async function boot3D() {
     if (enabled) return;
+    host.style.display = 'block';
+    host.style.minHeight = '100vh';
+    map2d.style.display = 'none';
+    if (!THREE) {
+      const status = document.getElementById('toast');
+      if (status) { status.textContent = 'Preparando o mundo 3D...'; status.classList.add('show'); }
+      const loaded = await loadThreeFallback();
+      if (!loaded) {
+        if (status) status.textContent = 'Não foi possível carregar o motor 3D. Verifique a conexão e recarregue.';
+        return;
+      }
+    }
     const start = () => {
       const ok = activate();
-      if (!ok) {
-        host.style.display = 'block';
-        map2d.style.display = 'none';
-        const status = document.getElementById('toast');
-        if (status) {
-          status.textContent = 'Carregando mundo 3D... toque para tentar novamente se não abrir.';
-          status.classList.add('show');
-        }
-      }
+      if (!ok) { host.style.display = 'block'; map2d.style.display = 'none'; }
     };
     if (window.requestAnimationFrame) window.requestAnimationFrame(start);
     else window.setTimeout(start, 80);
