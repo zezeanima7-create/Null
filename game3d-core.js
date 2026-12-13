@@ -10,7 +10,7 @@
   const DEFAULT_PROFILE = Object.freeze({
     version: VERSION,
     identity: { id: '', displayName: 'Capitão Maré', createdAt: 0, updatedAt: 0 },
-    progression: { level: 1, xp: 0, coins: 0, gems: 0, reputation: 0 },
+    progression: { level: 1, xp: 25, coins: 250, gems: 3, reputation: 0 },
     inventory: { fruits: ['gomu'], materials: [], equipment: [], titles: [], selectedFruit: 'gomu' },
     statistics: { enemiesDefeated: 0, bossesDefeated: 0, fruitCollected: 0, coinsCollected: 0, islandsVisited: 1, playSeconds: 0, deaths: 0 },
     quests: { active: [], completed: [], dailyStamp: '' },
