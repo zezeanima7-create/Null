@@ -356,7 +356,7 @@ function broadcastPlayers() {
 wss.on('connection', socket => {
  if (livePlayers.size >= MAX_LIVE_PLAYERS) { socket.close(1013, 'Sala cheia'); return; }
  const id = crypto.randomUUID();
- const player = { id, name: 'Capitão Maré', x: 0, z: 8 };
+ const player = { id, name: 'Capitão Maré', x: 0, z: 18 };
  livePlayers.set(id, player);
  socket.send(JSON.stringify({ type: 'welcome', id, maxPlayers: MAX_LIVE_PLAYERS }));
  broadcastPlayers();
@@ -368,8 +368,8 @@ wss.on('connection', socket => {
   const x = Number(data.x), z = Number(data.z);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   lastUpdate = Date.now();
-  player.x = Math.max(-13.2, Math.min(13.2, x));
-  player.z = Math.max(-11.5, Math.min(11.5, z));
+  player.x = Math.max(-112, Math.min(112, x));
+  player.z = Math.max(-112, Math.min(138, z));
   player.name = typeof data.name === 'string' ? data.name.replaceAll('<','').replaceAll('>','').trim().slice(0,22) || 'Capitão Maré' : player.name;
   broadcastPlayers();
  });
