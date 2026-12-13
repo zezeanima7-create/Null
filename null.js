@@ -282,6 +282,23 @@ function serveStatic(req, res, url) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch (_) { return sendText(res, 400, 'URL inválida.'); }
   if (pathname === '/') pathname = '/index.html';
+
+  // Nunca exponha arquivos internos, dados do jogador ou o próprio servidor.
+  const segments = pathname.split('/').filter(Boolean);
+  const privateNames = new Set([
+    'null.js',
+    'server.js',
+    'meme-ocean-data.json',
+    'meme-ocean-data.json.tmp',
+    'node_modules',
+    '.git'
+  ]);
+  if (segments.some(segment =>
+    segment.startsWith('.') || privateNames.has(segment.toLowerCase())
+  )) {
+    return sendText(res, 404, 'Arquivo não encontrado.');
+  }
+
   const filePath = path.resolve(ROOT, '.' + pathname);
   if (!filePath.startsWith(ROOT + path.sep) && filePath !== path.join(ROOT, 'index.html')) {
     return sendText(res, 403, 'Acesso negado.');
