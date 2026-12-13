@@ -469,6 +469,7 @@ load();$('#soundBtn').textContent=state.sound?'🔊':'🔇';update();renderCatal
   const effects = [];
   const clouds = [];
   let attackCooldown = 0, powerCooldown = 0, attackSwing = 0;
+  let swordUnlocked = !!(window.MemeOceanCore && window.MemeOceanCore.profile && Array.isArray(window.MemeOceanCore.profile.inventory.equipment) && window.MemeOceanCore.profile.inventory.equipment.includes('starter_sword'));
   const savedProfile = window.MemeOceanCore ? window.MemeOceanCore.snapshot() : null;
   let selectedFruit = savedProfile ? savedProfile.inventory.selectedFruit : 'gomu';
   let fruitInventory = savedProfile ? savedProfile.inventory.fruits.slice() : ['gomu'];
