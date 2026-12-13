@@ -18,16 +18,16 @@
   const effects = [];
   const clouds = [];
   let attackCooldown = 0, powerCooldown = 0, attackSwing = 0;
-  let selectedFruit = 'mare';
-  let fruitInventory = ['mare'];
+  let selectedFruit = 'gomu';
+  let fruitInventory = ['gomu'];
   let playerXP = 0, playerCoins = 0, playerLevel = 1, questKills = 0;
   const fruitCatalog = {
-    mare: { name: 'Maré', color: 0x39d9f2, damage: 38, range: 9, cooldown: 2600, description: 'Pulso de água.' },
-    brasa: { name: 'Brasa', color: 0xff783c, damage: 48, range: 8, cooldown: 3200, description: 'Explosão flamejante.' },
-    folha: { name: 'Folha', color: 0x65df78, damage: 28, range: 11, cooldown: 2100, description: 'Rajada verde.' },
-    raio: { name: 'Raio', color: 0xffe45c, damage: 56, range: 7, cooldown: 3900, description: 'Descarga elétrica.' },
-    sombra: { name: 'Sombra', color: 0x9a75ed, damage: 42, range: 10, cooldown: 3000, description: 'Onda sombria.' },
-    cristal: { name: 'Cristal', color: 0x8de8ff, damage: 34, range: 8, cooldown: 2400, description: 'Estilhaços cristalinos.' }
+    gomu: { name: 'Gomu Gomu no Mi', alias: 'Rubber', color: 0xe7b94d, damage: 38, range: 9, cooldown: 2600, description: 'Poder elástico: golpes de longo alcance.' },
+    mera: { name: 'Mera Mera no Mi', alias: 'Flame', color: 0xff6538, damage: 48, range: 8, cooldown: 3200, description: 'Explosão de chamas em área.' },
+    goro: { name: 'Goro Goro no Mi', alias: 'Rumble', color: 0xffe45c, damage: 56, range: 7, cooldown: 3900, description: 'Descarga elétrica concentrada.' },
+    hie: { name: 'Hie Hie no Mi', alias: 'Ice', color: 0x8de8ff, damage: 34, range: 8, cooldown: 2400, description: 'Onda congelante de energia.' },
+    yami: { name: 'Yami Yami no Mi', alias: 'Dark', color: 0x7050a8, damage: 42, range: 10, cooldown: 3000, description: 'Onda sombria que se expande.' },
+    pika: { name: 'Pika Pika no Mi', alias: 'Light', color: 0xfff2a1, damage: 44, range: 11, cooldown: 2800, description: 'Rajada veloz de luz.' }
   };
 
   let scene, camera, renderer, clock;
@@ -562,13 +562,13 @@
   function cycleFruit() {
     const owned = fruitInventory.filter(name => fruitCatalog[name]); if (!owned.length) return;
     const index = owned.indexOf(selectedFruit); selectedFruit = owned[(index + 1) % owned.length];
-    notify3d('Fruta equipada: ' + fruitCatalog[selectedFruit].name);
-    if (uiFruit) uiFruit.textContent = 'FRUTA: ' + fruitCatalog[selectedFruit].name.toUpperCase();
+    notify3d(fruitCatalog[selectedFruit].name + ' equipada — ' + fruitCatalog[selectedFruit].alias);
+    if (uiFruit) uiFruit.textContent = 'FRUTA: ' + fruitCatalog[selectedFruit].alias.toUpperCase();
   }
 
   function unlockFruit(name) {
     if (!fruitCatalog[name] || fruitInventory.includes(name)) return false;
-    fruitInventory.push(name); notify3d('Nova fruta desbloqueada: ' + fruitCatalog[name].name + '! Toque FRUTA para equipar.'); return true;
+    fruitInventory.push(name); notify3d('Nova fruta: ' + fruitCatalog[name].name + ' (' + fruitCatalog[name].alias + ')! Toque FRUTA para equipar.'); return true;
   }
 
   function updateCombat(dt, t) {
@@ -667,7 +667,7 @@
       '<div class="mo3d-head"><div class="mo3d-title"><b>MEME OCEAN</b>ILHA DO COMEÇO · EXPLORAÇÃO</div><button class="mo3d-exit" type="button">SAIR DO 3D ✕</button></div>' +
       '<div class="mo3d-hint">WASD: mover · J: espada · Q: poder · arraste para olhar</div>' +
       '<div class="mo3d-controls"><div class="mo3d-knob"></div></div>' +
-      '<div class="mo3d-actions"><button class="mo3d-action" data-act="fruit">FRUTA: MARÉ</button><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
+      '<div class="mo3d-actions"><button class="mo3d-action" data-act="fruit">FRUTA: RUBBER</button><button class="mo3d-action primary" data-act="power">PODER</button><button class="mo3d-action" data-act="attack">ESPADA</button><button class="mo3d-action" data-act="jump">PULAR</button><button class="mo3d-action" data-act="interact">PEGAR</button><button class="mo3d-action" data-act="camera">CÂMERA</button></div>' +
       '<div class="mo3d-message"></div><div class="mo3d-rotate">GIRE O CELULAR PARA A HORIZONTAL<br>PARA JOGAR EM 3D</div>';
     host.appendChild(ui);
     ui.querySelector('.mo3d-exit').addEventListener('click', () => modeButton.click());
